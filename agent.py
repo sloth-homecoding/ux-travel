@@ -7,6 +7,8 @@ at /travel/api/. Everything is reconciled in a loop, so if UniFi rewrites the
 firewall or the controller re-provisions Wi-Fi, the agent puts its pieces back.
 
 Routing when the uplink has a DHCP lease (table 202):
+  pref 31990  from <sta ip> to <sta subnet>  ahead of main, so ARP on sta0 passes
+                                          UniFi's arp_filter=1 when eth1 shares the subnet
   pref 32400  from <sta ip>  lookup 202   replies leave via the uplink
   pref 32402  oif sta0       lookup 202   anything bound to sta0 (checks, tests)
 and, only while Wi-Fi is the active WAN (Ethernet down, or "prefer Wi-Fi"):
@@ -46,7 +48,7 @@ RESOLV = "/etc/resolv.dnsmasq"
 DNS_BEGIN, DNS_END = "# travel-wwan begin", "# travel-wwan end"
 IFACE = "sta0"
 TABLE = "202"
-RULE_PREFS = ("32400", "32401", "32402", "32503")
+RULE_PREFS = ("31990", "32400", "32401", "32402", "32503")
 RADIOS = {"2g": "wifi0", "5g": "wifi1"}
 PHY = {"wifi0": "0", "wifi1": "1"}
 API_ADDR = ("127.0.0.1", 8099)
@@ -406,8 +408,11 @@ def wpa_network_block(n, prio):
     elif len(psk) == 64 and all(c in "0123456789abcdefABCDEF" for c in psk):
         lines += ["\tkey_mgmt=WPA-PSK", "\tpsk=%s" % psk]
     elif '"' not in psk and "\n" not in psk and "\\" not in psk:
-        # quoted passphrase lets wpa_supplicant do both WPA2 and WPA3-SAE
-        lines += ["\tkey_mgmt=WPA-PSK WPA-PSK-SHA256 SAE", "\tieee80211w=1",
+        # No SAE: the UX's Qualcomm driver can't do WPA3 as a client (nl80211
+        # connect with SAE auth fails with ERANGE), and wpa_supplicant always
+        # picks SAE when a WPA2/WPA3 network offers it, so it would never
+        # fall back to WPA2. PMF stays optional for WPA2 networks that offer it.
+        lines += ["\tkey_mgmt=WPA-PSK WPA-PSK-SHA256", "\tieee80211w=1",
                   '\tpsk="%s"' % psk]
     else:
         raw = hashlib.pbkdf2_hmac("sha1", psk.encode(), n["ssid"].encode(), 4096, 32)
@@ -620,6 +625,12 @@ def apply_net(lease, cfg):
          "table", TABLE])
     # Traffic that is already Wi-Fi's (its address, or bound to sta0) always uses it
     ensure_rule("32400", "from %s" % ip, "from %s lookup %s" % (ip, TABLE))
+    # ...and so does its own subnet, ahead of UniFi's main table (pref 32000).
+    # UniFi sets arp_filter=1 on every interface, so the kernel only answers ARP
+    # on sta0 if a route lookup from our address picks sta0. With the Ethernet
+    # WAN on the same subnet, main's eth1 route would win, ARP requests for the
+    # Wi-Fi address would go unanswered, and nothing could reach it.
+    ensure_rule("31990", "from %s to %s" % (ip, net), "from %s to %s lookup %s" % (ip, net, TABLE))
     ensure_rule("32402", "oif %s" % IFACE, "from all oif %s lookup %s" % (IFACE, TABLE))
     primary = wan_choice(cfg, ip)
     if primary == "wifi":
@@ -1630,7 +1641,9 @@ def scan():
         if cur is None or sig > cur["signal"]:
             best[ssid] = {"ssid": ssid, "bssid": bssid, "freq": freq, "signal": sig,
                           "secured": any(x in flags for x in ("WPA", "RSN", "SAE", "WEP")),
-                          "wpa3": "SAE" in flags, "enterprise": "EAP" in flags}
+                          "wpa3": "SAE" in flags, "enterprise": "EAP" in flags,
+                          # WPA3-only: the driver can't join these (see wpa_network_block)
+                          "wpa3_only": "SAE" in flags and "PSK" not in flags}
     return {"radio": cfg["radio"],
             "networks": sorted(best.values(), key=lambda n: -n["signal"])}
 

@@ -259,6 +259,12 @@
     if (scanResults && scanResults.networks) {
       if (!scanResults.networks.length) join.appendChild(el("div", { class: "muted", text: "No networks found on this band." }));
       scanResults.networks.forEach(function (n) {
+        if (n.wpa3_only) {                 // the UX's driver can't join WPA3-only networks as a client
+          join.appendChild(el("div", { class: "net", style: "opacity:.5;cursor:default", title: "This router’s Wi-Fi driver can only join WPA2 networks. Networks that offer both WPA2 and WPA3 work." }, [
+            el("span", { text: bars(n.signal) }), el("span", { class: "n", text: n.ssid }),
+            el("small", { text: "WPA3 only · not supported" })]));
+          return;
+        }
         join.appendChild(el("div", { class: "net", on: { click: function () { pick = { ssid: n.ssid, secured: n.secured, enterprise: n.enterprise }; render(); } } }, [
           el("span", { text: bars(n.signal) }), el("span", { class: "n", text: n.ssid }),
           el("small", { text: (n.enterprise ? "802.1X " : n.secured ? "🔒 " : "open ") + band(n.freq).split(" · ")[1] })]));

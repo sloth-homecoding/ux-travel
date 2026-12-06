@@ -18,7 +18,9 @@ Tested on UniFi Express firmware UEX 4.0.26 (UniFi OS 4.0.204, Network 9.0.122).
 ## Features
 
 **Wi-Fi uplink**
-- Scan, join (WPA2/WPA3/open/hidden), remember and forget networks from the GUI.
+- Scan, join (WPA2, WPA2/WPA3 mixed, open, hidden), remember and forget networks
+  from the GUI. WPA3-only networks can't be joined: the UX's Wi-Fi driver doesn't
+  support WPA3 (SAE) as a client, so mixed networks are joined over WPA2.
 - 2.4 or 5 GHz uplink. Switching bands asks first and switches back by itself
   if nothing connects within 60 s.
 - The router's own access points stay on the air while the uplink searches
