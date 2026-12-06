@@ -454,8 +454,8 @@
 
     card.appendChild(el("div", { class: "opt" }, [
       el("div", { class: "row" }, [el("span", { text: "Front screen" }),
-        seg([["sloth", "Sloth"], ["off", "UniFi default"]], state.lcd || "sloth", function (v) { act("lcd", "POST", "settings", { lcd: v }); })]),
-      el("div", { class: "muted", text: "Shows a sloth on the router’s screen when UniFi has nothing to report. UniFi’s own messages still take over, and the screen goes dark at night." })]));
+        seg([["status", "Network names"], ["off", "UniFi default"]], state.lcd || "status", function (v) { act("lcd", "POST", "settings", { lcd: v }); })]),
+      el("div", { class: "muted", text: "Shows the Wi-Fi network the router joined and the one it broadcasts on its little screen. UniFi’s own messages still take over, and the screen goes dark at night." })]));
 
     var m = state.mac || { mode: "default", current: "" };
     if (!MAC_CLONE) {

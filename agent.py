@@ -22,6 +22,7 @@ import base64
 import collections
 import glob
 import hashlib
+import importlib
 import ipaddress
 import json
 import os
@@ -29,6 +30,7 @@ import re
 import signal
 import socket
 import subprocess
+import sys
 import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -63,6 +65,7 @@ STATE = {
     "garp": 0.0, "usage": None, "usage_ctr": None, "usage_saved": 0.0, "usage_dirty": False,
     "auto": {"phase": "idle", "t": 0.0, "last": 0.0, "enable_at": 0.0},
     "lcd": None,                  # None: check the front screen now; False: handed back to UniFi
+    "lcd_shown": None,            # what the front screen shows now (lcd_content)
 }
 RADIO_TRIAL_SECS = 60             # switch back if nothing connects on the new band
 AP_DARK_SECS = 15                 # an AP held off-air this long gets restarted
@@ -99,7 +102,8 @@ def load_cfg():
     cfg.setdefault("keepalive", False)
     cfg.setdefault("autoswitch", True)
     cfg.setdefault("doh", "off")             # off / cloudflare / quad9
-    cfg.setdefault("lcd", "sloth")           # sloth / off: the front screen
+    if cfg.get("lcd") not in ("status", "off"):
+        cfg["lcd"] = "status"                # status / off: the front screen
     return cfg
 
 
@@ -726,8 +730,8 @@ NGINX_DST = NGINX_DIR + "/shared-runnable-travel.conf"
 
 
 LCD_SOCK = "/tmp/ui_uds_server"          # udr-ui, UniFi's front-screen program
-LCD_IMAGE = BASE + "/lcd/sloth.png"       # 160x80, drawn by lcd/sloth.py
 LCD_BACKLIGHT = "/sys/class/backlight/backlight/brightness"
+HOSTAPD_CTRL = "/run/hostapd"
 
 
 def lcd_cmd(command, parameter=None):
@@ -755,20 +759,108 @@ def lcd_release():
     """Hand the screen back to udr-ui (a restart puts it back to its own idle screen)."""
     if lcd_screen()[0] == "test.image":
         run(["systemctl", "restart", "udr-ui"])
-    STATE["lcd"] = False
+    for old in glob.glob(RUN + "/lcd-*.png"):
+        os.unlink(old)
+    STATE["lcd"], STATE["lcd_shown"] = False, None
+
+
+def unescape_ssid(s):
+    """wpa_supplicant/hostapd print non-ASCII SSID bytes as \\xNN."""
+    if "\\" not in s:
+        return s
+    try:
+        return s.encode("latin1").decode("unicode_escape").encode("latin1").decode("utf-8", "replace")
+    except (UnicodeError, ValueError):
+        return s
+
+
+def broadcast_ssids():
+    """SSIDs of the router's own access points, from hostapd's control sockets."""
+    if not due("ap_ssids", 60) and "ap_ssids" in STATE:
+        return STATE["ap_ssids"]
+    names = []
+    for path in sorted(glob.glob(HOSTAPD_CTRL + "/*")):
+        if path.endswith(".pid"):
+            continue
+        local = "%s/.hapd-%d" % (RUN, os.getpid())
+        try:
+            os.unlink(local)
+        except OSError:
+            pass
+        try:
+            with socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM) as sk:
+                sk.bind(local)
+                sk.settimeout(2)
+                sk.connect(path)
+                sk.send(b"GET_CONFIG")
+                ssid = kv(sk.recv(4096).decode(errors="replace")).get("ssid", "")
+        except OSError:
+            ssid = ""
+        finally:
+            try:
+                os.unlink(local)
+            except OSError:
+                pass
+        ssid = unescape_ssid(ssid)
+        if ssid and ssid not in names:
+            names.append(ssid)
+    STATE["ap_ssids"] = names
+    return names
+
+
+def lcd_content(cfg):
+    """What the front screen should say: the uplink and the network we broadcast."""
+    eth_up = STATE["primary"] == "ethernet"
+    if not (cfg["enabled"] and cfg["networks"]):
+        up = {"label": "Uplink", "text": "Ethernet" if eth_up else "Not connected", "dim": not eth_up}
+        if eth_up:
+            up.update(badge="Online", color="green")
+    elif STATE["wpa_state"] != "COMPLETED" or not STATE.get("ssid"):
+        up = {"label": "Wi-Fi uplink", "text": "Searching…", "dim": True,
+              "badge": "Ethernet" if eth_up else "Offline", "color": "blue" if eth_up else "amber"}
+    else:
+        up = {"label": "Wi-Fi uplink", "text": unescape_ssid(STATE["ssid"])}
+        if eth_up:
+            up.update(badge="Standby", color="blue")
+        else:
+            up.update({"online": {"badge": "Online", "color": "green"},
+                       "captive": {"badge": "Login needed", "color": "amber"},
+                       "offline": {"badge": "No internet", "color": "red"}}.get(
+                STATE["internet"], {"badge": "Checking", "color": "amber"}))
+    aps = broadcast_ssids()
+    ap = {"label": "Broadcasting", "text": " · ".join(aps) if aps else "Wi-Fi off", "dim": not aps}
+    return [up, ap]
+
+
+def lcd_draw(content):
+    """Render the picture (only when it changed) and return its path. A new
+    file name each time, so udr-ui can't show a cached copy."""
+    key = hashlib.sha1(json.dumps(content, sort_keys=True).encode()).hexdigest()[:10]
+    path = "%s/lcd-%s.png" % (RUN, key)
+    if not os.path.exists(path):
+        if BASE + "/lcd" not in sys.path:
+            sys.path.insert(0, BASE + "/lcd")
+        screen = importlib.import_module("screen")
+        screen.render(content, path)
+        for old in glob.glob(RUN + "/lcd-*.png"):
+            if old != path:
+                os.unlink(old)
+    return path
 
 
 def ensure_lcd(cfg):
-    """Show the sloth on the front screen whenever UniFi has nothing to say.
+    """Show the uplink and broadcast network names on the front screen whenever
+    UniFi has nothing to say.
 
     udr-ui owns the screen: when idle, at night and after a restart it shows
     "blank" with the backlight off, and it shows its own messages (setup,
-    locate, updates, errors). The picture only goes up over that blank screen,
+    locate, updates, errors). Our picture only goes up over that blank screen,
     and over UniFi's "No Internet" screen while the Wi-Fi uplink is online
-    (UniFi doesn't know about it). Reading the backlight is free; udr-ui is only
-    asked while the screen is dark (once a minute) or every 10 minutes for
-    night mode, which it starts at 22:00 and ends at 08:00 by default."""
-    if cfg.get("lcd", "sloth") != "sloth" or not os.path.exists(LCD_IMAGE):
+    (UniFi doesn't know about it). A new picture is sent as soon as the names
+    or the status change. Otherwise udr-ui is only asked while the screen is
+    dark (once a minute) or every 10 minutes for night mode (22:00-08:00 by
+    default), because it logs every request to the flash."""
+    if cfg.get("lcd", "status") == "off":
         if STATE["lcd"] is not False:
             lcd_release()
         return
@@ -777,7 +869,9 @@ def ensure_lcd(cfg):
             lit = f.read().strip() != "0"
     except OSError:
         return
-    if STATE["lcd"] and not (due("lcd_night", 600) if lit else due("lcd", 60)):
+    content = lcd_content(cfg)
+    changed = STATE.get("lcd_shown") is not None and content != STATE.get("lcd_shown")
+    if STATE["lcd"] and not changed and not (due("lcd_night", 600) if lit else due("lcd", 60)):
         return
     screen, night = lcd_screen()
     STATE["lcd"] = True                         # checked; from here on only on the timers above
@@ -785,13 +879,21 @@ def ensure_lcd(cfg):
         return
     wifi_online = STATE["primary"] == "wifi" and STATE["internet"] == "online"
     if screen not in ("blank", "test.image") and not (screen == "error.internet" and wifi_online):
+        STATE["lcd_shown"] = None
         return                                  # UniFi is showing something that matters
     if night:
         if lit and screen == "test.image":
             lcd_cmd("test.backlight", "0")
+        STATE["lcd_shown"] = None
         return
-    if screen != "test.image":
-        lcd_cmd("test.image", LCD_IMAGE)
+    if screen != "test.image" or content != STATE.get("lcd_shown"):
+        try:
+            lcd_cmd("test.image", lcd_draw(content))
+            STATE["lcd_shown"] = content
+        except Exception as e:                  # a missing font must never stop the agent
+            if due("lcd_err", 3600):
+                log("front screen: %s" % e)
+            return
     if not lit:
         lcd_cmd("test.backlight", "1")
 
@@ -1497,7 +1599,7 @@ def status():
         "keepalive": cfg.get("keepalive", False),
         "autoswitch": cfg.get("autoswitch", True),
         "doh": doh_public(cfg),
-        "lcd": cfg.get("lcd", "sloth"),
+        "lcd": cfg.get("lcd", "status"),
         "usage": usage_public(),
         "quality": quality_public(),
         "speed": speed_public(),
@@ -1628,10 +1730,10 @@ class Handler(BaseHTTPRequestHandler):
                         return self.reply(400, {"error": "unknown DNS provider"})
                     cfg["doh"] = data["doh"]
                 if "lcd" in data:
-                    if data["lcd"] not in ("sloth", "off"):
+                    if data["lcd"] not in ("status", "off"):
                         return self.reply(400, {"error": "unknown screen option"})
                     cfg["lcd"] = data["lcd"]
-                    STATE["lcd"] = None
+                    STATE["lcd"], STATE["lcd_shown"] = None, None
                 save_cfg(cfg)
                 if data.get("keepalive"):
                     STATE["last_check"] = 0
