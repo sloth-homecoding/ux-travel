@@ -40,9 +40,10 @@ Tested on UniFi Express firmware UEX 4.0.26 (UniFi OS 4.0.204, Network 9.0.122).
 - Connection quality for the last hour: signal, gateway latency, packet loss.
 
 **Front screen**
-- The UX's little screen (160×80) shows the Wi-Fi network the router joined,
-  with its status (online, login needed, standby behind Ethernet…), and the
-  network it broadcasts, whenever UniFi has nothing to report. UniFi's own
+- The UX's little screen (160×80) shows the uplink in use (the Wi-Fi
+  network's name, or Ethernet) with its status (online, login needed, no
+  internet…), and the network it broadcasts, whenever UniFi has nothing to
+  report. UniFi's own
   messages (setup, locate, updates, errors) still take over, its night mode
   still turns the screen off (22:00–08:00), and its "No Internet" screen is
   skipped while the Wi-Fi uplink is online. Can be switched back to UniFi's

@@ -455,7 +455,7 @@
     card.appendChild(el("div", { class: "opt" }, [
       el("div", { class: "row" }, [el("span", { text: "Front screen" }),
         seg([["status", "Network names"], ["off", "UniFi default"]], state.lcd || "status", function (v) { act("lcd", "POST", "settings", { lcd: v }); })]),
-      el("div", { class: "muted", text: "Shows the Wi-Fi network the router joined and the one it broadcasts on its little screen. UniFi’s own messages still take over, and the screen goes dark at night." })]));
+      el("div", { class: "muted", text: "Shows the uplink in use (the Wi-Fi network’s name, or Ethernet) and the network the router broadcasts on its little screen. UniFi’s own messages still take over, and the screen goes dark at night." })]));
 
     var m = state.mac || { mode: "default", current: "" };
     if (!MAC_CLONE) {

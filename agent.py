@@ -809,24 +809,21 @@ def broadcast_ssids():
 
 
 def lcd_content(cfg):
-    """What the front screen should say: the uplink and the network we broadcast."""
-    eth_up = STATE["primary"] == "ethernet"
-    if not (cfg["enabled"] and cfg["networks"]):
-        up = {"label": "Uplink", "text": "Ethernet" if eth_up else "Not connected", "dim": not eth_up}
-        if eth_up:
-            up.update(badge="Online", color="green")
-    elif STATE["wpa_state"] != "COMPLETED" or not STATE.get("ssid"):
-        up = {"label": "Wi-Fi uplink", "text": "Searching…", "dim": True,
-              "badge": "Ethernet" if eth_up else "Offline", "color": "blue" if eth_up else "amber"}
+    """What the front screen says: the uplink carrying the internet right now
+    (the Wi-Fi network's name, or Ethernet) and the network we broadcast."""
+    primary = STATE["primary"]
+    if primary == "wifi":
+        up = {"label": "Uplink", "text": unescape_ssid(STATE.get("ssid", "")) or "Wi-Fi"}
+        up.update({"online": {"badge": "Online", "color": "green"},
+                   "captive": {"badge": "Login needed", "color": "amber"},
+                   "offline": {"badge": "No internet", "color": "red"}}.get(
+            STATE["internet"], {"badge": "Checking", "color": "amber"}))
+    elif primary == "ethernet":
+        up = {"label": "Uplink", "text": "Ethernet", "badge": "Online", "color": "green"}
     else:
-        up = {"label": "Wi-Fi uplink", "text": unescape_ssid(STATE["ssid"])}
-        if eth_up:
-            up.update(badge="Standby", color="blue")
-        else:
-            up.update({"online": {"badge": "Online", "color": "green"},
-                       "captive": {"badge": "Login needed", "color": "amber"},
-                       "offline": {"badge": "No internet", "color": "red"}}.get(
-                STATE["internet"], {"badge": "Checking", "color": "amber"}))
+        searching = cfg["enabled"] and cfg["networks"]
+        up = {"label": "Uplink", "text": "Searching…" if searching else "Not connected", "dim": True,
+              "badge": "Offline", "color": "red"}
     aps = broadcast_ssids()
     ap = {"label": "Broadcasting", "text": " · ".join(aps) if aps else "Wi-Fi off", "dim": not aps}
     return [up, ap]
