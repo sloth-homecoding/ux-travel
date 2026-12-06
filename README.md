@@ -9,6 +9,12 @@ services; use at your own risk.
 
 Tested on UniFi Express firmware UEX 4.0.26 (UniFi OS 4.0.204, Network 9.0.122).
 
+![The Travel panel in the UniFi OS web interface](docs/panel.jpg)
+
+<img src="docs/join.jpg" alt="Joining a network from the scan list" width="440">
+
+*Network names, addresses and the provider are placeholders.*
+
 ## Features
 
 **Wi-Fi uplink**
