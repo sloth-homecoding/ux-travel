@@ -1,0 +1,11 @@
+# Runtime state the agent keeps next to the code on the router (/data/travel).
+# config.json holds Wi-Fi passwords: never commit it.
+config.json
+config.json.tmp
+usage.json
+usage.json.tmp
+speedtests.json
+backup/
+__pycache__/
+*.pyc
+.DS_Store
