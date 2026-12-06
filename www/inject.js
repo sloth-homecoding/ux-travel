@@ -360,7 +360,11 @@
   }
   function qualityCard() {
     var q = state.quality;
-    if (!q || !q.t || q.t.filter(function (t, i) { return q.rssi[i] != null; }).length < 2) return null;
+    if (!q || !q.t) return null;
+    if (q.t.filter(function (t, i) { return q.rssi[i] != null; }).length < 2) {
+      return state.uplink.state === "COMPLETED" ? el("div", { class: "card" }, [el("h4", { text: "Connection quality" }),
+        el("div", { class: "muted", text: "Measuring… the first points appear within 20 seconds." })]) : null;
+    }
     var lastR = null, lastP = null, i;
     for (i = q.rssi.length - 1; i >= 0 && lastR == null; i--) lastR = q.rssi[i];
     var rtts = q.rtt.filter(function (v) { return v != null; });
@@ -370,7 +374,11 @@
     var mins = Math.round((q.t[q.t.length - 1] - q.t[0]) / 60);
     var loss = q.loss_pct == null ? "—" : q.loss_pct + "%";
     return el("div", { class: "card" }, [
-      el("h4", { text: "Connection quality · last " + (mins < 1 ? "minute" : mins + " min") }),
+      el("div", { class: "row" }, [
+        el("h4", { text: "Connection quality · last " + (mins < 1 ? "minute" : mins + " min"), style: "margin:0" }),
+        el("button", { class: "b", title: "Clear the history and start measuring again", on: { click: function () {
+          if (confirm("Clear the connection quality history?")) act("qreset", "POST", "quality/reset");
+        } } }, ["Reset"])]),
       row("Signal", lastR != null ? lastR + " dBm" : "—"),
       spark(q.rssi, -90, -30, "#22c55e"),
       row("Gateway latency", (lastP != null ? lastP + " ms" : "no reply") + (avg != null ? " (avg " + avg.toFixed(1) + ")" : "")),

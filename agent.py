@@ -1523,6 +1523,9 @@ class Handler(BaseHTTPRequestHandler):
                 u["warned"] = bool(u["limit_mb"]) and u["rx"] + u["tx"] >= u["limit_mb"] * 1e6
                 STATE["usage_dirty"] = True
                 save_usage(force=True)
+            elif path == "/quality/reset":
+                QUALITY.clear()
+                log("connection quality history cleared")
             elif path == "/usage/reset":
                 db = usage_db()
                 ssid = str(data.get("ssid", ""))
