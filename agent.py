@@ -68,6 +68,8 @@ STATE = {
     "auto": {"phase": "idle", "t": 0.0, "last": 0.0, "enable_at": 0.0},
     "lcd": None,                  # None: check the front screen now; False: handed back to UniFi
     "lcd_shown": None,            # what the front screen shows now (lcd_content)
+    "probe": None, "probe_busy": False,   # last scan of the other band (probe_band)
+    "offline_since": 0.0, "band_cooldown": {},
 }
 RADIO_TRIAL_SECS = 60             # switch back if nothing connects on the new band
 AP_DARK_SECS = 15                 # an AP held off-air this long gets restarted
@@ -103,6 +105,7 @@ def load_cfg():
     cfg.setdefault("mac", {"mode": "default", "addr": ""})
     cfg.setdefault("keepalive", False)
     cfg.setdefault("autoswitch", True)
+    cfg.setdefault("autoband", True)         # switch bands to reach a saved network
     cfg.setdefault("doh", "off")             # off / cloudflare / quad9
     if cfg.get("lcd") not in ("status", "off"):
         cfg["lcd"] = "status"                # status / off: the front screen
@@ -117,7 +120,7 @@ def save_cfg(cfg):
     os.replace(tmp, CONF)
 
 
-def wpa_cli(*args, timeout=10):
+def wpa_cli(*args, timeout=10, ctrl=None):
     """Send a command to wpa_supplicant's control socket, like `wpa_cli` but
     without starting a process for every query. Returns (rc, reply)."""
     cmd = " ".join([str(args[0]).upper()] + [str(a) for a in args[1:]])
@@ -130,7 +133,7 @@ def wpa_cli(*args, timeout=10):
             pass
         sk.bind(local)
         sk.settimeout(timeout)
-        sk.connect(os.path.join(WPA_CTRL, IFACE))
+        sk.connect(ctrl or os.path.join(WPA_CTRL, IFACE))
         sk.send(cmd.encode())
         while True:
             reply = sk.recv(65536).decode(errors="replace")
@@ -1312,6 +1315,132 @@ def check_radio_trial(cfg, connected):
         log("no saved network found on %s; switched back to %s" % (NAMES[t["to"]], NAMES[t["from"]]))
 
 
+# ---------------------------------------------------- band memory + auto band
+PROBE_IFACE = "sta1"              # temporary second client, only while scanning
+PROBE_CTRL = RUN + "/probe"
+PROBE_CONF = RUN + "/probe.conf"
+PROBE_PID = RUN + "/probe.pid"
+PROBE_EVERY = 120                 # s between scans of the other band while offline
+AUTOBAND_AFTER = 30               # s with no internet at all before looking
+AUTOBAND_COOLDOWN = 600           # s before trying a band again after it didn't work
+
+
+def remember_band(cfg, ssid):
+    """Saved networks remember the band they last connected on."""
+    ssid = unescape_ssid(ssid)
+    for n in cfg["networks"]:
+        if n["ssid"] == ssid and n.get("band") != cfg["radio"]:
+            n["band"] = cfg["radio"]
+            save_cfg(cfg)
+            log("%s remembered as a %s network" % (ssid, NAMES[cfg["radio"]]))
+
+
+def probe_cleanup():
+    try:
+        with open(PROBE_PID) as f:
+            PidProc(int(f.read().strip())).kill()
+    except (OSError, ValueError):
+        pass
+    if os.path.exists("/sys/class/net/" + PROBE_IFACE):
+        run(["wlanconfig", PROBE_IFACE, "destroy"])
+    for path in (PROBE_CONF, PROBE_PID):
+        try:
+            os.unlink(path)
+        except OSError:
+            pass
+
+
+def probe_band(radio):
+    """Scan the other band without touching the uplink: a temporary second
+    client interface on that radio with its own wpa_supplicant (no networks
+    configured, so it never associates). About 20 s; runs in a thread."""
+    dev = RADIOS[radio]
+    nets = {}
+    try:
+        probe_cleanup()
+        rc, out = run(["wlanconfig", PROBE_IFACE, "create", "wlandev", dev, "wlanmode", "sta", "nosbeacon"])
+        if rc != 0:
+            log("band probe: wlanconfig failed: " + out.strip())
+            return
+        for v in [PROBE_IFACE] + ap_vaps(dev):  # keep that radio's APs on the air
+            run(["iwpriv", v, "athnewind", "1"], 5)
+        run(["sysctl", "-q", "-w", "net.ipv6.conf.%s.disable_ipv6=1" % PROBE_IFACE])
+        run(["ip", "link", "set", PROBE_IFACE, "up"])
+        os.makedirs(PROBE_CTRL, exist_ok=True)
+        with open(PROBE_CONF, "w") as f:
+            f.write("ctrl_interface=%s\nupdate_config=0\nap_scan=1\n" % PROBE_CTRL)
+        run(["wpa_supplicant", "-B", "-D", "nl80211", "-i", PROBE_IFACE, "-c", PROBE_CONF,
+             "-P", PROBE_PID], 10)
+        ctrl = os.path.join(PROBE_CTRL, PROBE_IFACE)
+        time.sleep(2)
+        end, seen = time.time() + 30, 0
+        lines = []
+        while time.time() < end:
+            wpa_cli("scan", ctrl=ctrl)          # FAIL-BUSY during its own first scan: fine
+            time.sleep(4)
+            rc, out = wpa_cli("scan_results", ctrl=ctrl)
+            lines = out.splitlines()[1:] if rc == 0 else []
+            if lines and len(lines) == seen:    # results have settled
+                break
+            seen = len(lines)
+        for line in lines:
+            f = line.split("\t")
+            if len(f) >= 5 and f[4]:
+                ssid, sig = unescape_ssid(f[4]), int(f[2])
+                nets[ssid] = max(sig, nets.get(ssid, -999))
+    except Exception as e:                      # never take the agent down
+        log("band probe failed: %s" % e)
+    finally:
+        probe_cleanup()
+        STATE["probe"] = {"radio": radio, "when": time.time(), "nets": nets}
+        STATE["probe_busy"] = False
+
+
+def auto_band(cfg):
+    """With no internet at all (no Ethernet, Wi-Fi not connected) for a while,
+    look for a saved network on the other band, and switch bands if one is
+    there and none is in range on this band. The switch is a radio trial, so
+    it switches back if nothing connects; a band that didn't work isn't tried
+    again for 10 minutes."""
+    now = time.time()
+    if (not cfg.get("autoband", True) or not (cfg["enabled"] and cfg["networks"])
+            or STATE["radio_trial"] or STATE["primary"] != "none"
+            or STATE["wpa_state"] == "COMPLETED"):
+        STATE["offline_since"] = 0.0
+        return
+    if not STATE["offline_since"]:
+        STATE["offline_since"] = now
+    if now - STATE["offline_since"] < AUTOBAND_AFTER:
+        return
+    other = "5g" if cfg["radio"] == "2g" else "2g"
+    if now < STATE["band_cooldown"].get(other, 0):
+        return
+    # only networks that may live on the other band (known there, or never connected)
+    wanted = {n["ssid"] for n in cfg["networks"] if n.get("band") in (other, None)}
+    if not wanted or STATE["probe_busy"]:
+        return
+    p = STATE["probe"]
+    if not p or p["radio"] != other or now - p["when"] > PROBE_EVERY:
+        STATE["probe_busy"] = True
+        threading.Thread(target=probe_band, args=(other,), daemon=True).start()
+        return
+    found = sorted((s for s in wanted if s in p["nets"]), key=lambda s: -p["nets"][s])
+    if not found:
+        return
+    # A saved network in range here means wpa_supplicant is already trying it
+    # (weak signal, wrong password...): switching bands wouldn't help.
+    rc, out = wpa_cli("scan_results")
+    here = {unescape_ssid(l.split("\t")[4]) for l in out.splitlines()[1:]
+            if rc == 0 and len(l.split("\t")) >= 5}
+    if any(n["ssid"] in here for n in cfg["networks"]):
+        return
+    STATE["band_cooldown"][other] = now + AUTOBAND_COOLDOWN
+    STATE["probe"] = None
+    log("no internet; saved network %s is on %s (%d dBm), switching bands"
+        % (found[0], NAMES[other], p["nets"][found[0]]))
+    start_radio_trial(cfg, other)
+
+
 # ---------------------------------------------------------------- loop
 def tick():
     ensure_nginx()
@@ -1320,6 +1449,7 @@ def tick():
     wifi_ip = lease.get("ip", "")
     primary = wan_choice(cfg, wifi_ip)
     set_primary(primary, wifi_ip)
+    auto_band(cfg)
     ensure_doh(cfg)
     apply_dns(cfg, primary, lease)
     track_usage()
@@ -1350,6 +1480,7 @@ def tick_uplink(cfg):
         log("wifi %s %s %s" % (state, st.get("ssid", ""), bssid))
         if state == "COMPLETED":
             dhcp_signal(signal.SIGUSR1)          # renew on (re)association
+            remember_band(cfg, st.get("ssid", ""))
         elif STATE["wpa_state"] == "COMPLETED":
             dhcp_signal(signal.SIGUSR2)          # release when we lose the AP
         STATE.update(wpa_state=state, bssid=bssid, internet="unknown")
@@ -1590,7 +1721,7 @@ def status():
         "radio": cfg["radio"],
         "radio_trial": {"from": t["from"], "to": t["to"],
                         "left": max(0, int(t["until"] - time.time()))} if t else None,
-        "saved": [{"ssid": n["ssid"], "secured": bool(n.get("psk")),
+        "saved": [{"ssid": n["ssid"], "secured": bool(n.get("psk")), "band": n.get("band"),
                    "hidden": bool(n.get("hidden")), "priority": n.get("priority", 1)}
                   for n in sorted(cfg["networks"], key=lambda n: -int(n.get("priority", 1)))],
         "uplink": {
@@ -1610,6 +1741,7 @@ def status():
                 "addr": wanted_mac(cfg), "current": current_mac()},
         "keepalive": cfg.get("keepalive", False),
         "autoswitch": cfg.get("autoswitch", True),
+        "autoband": cfg.get("autoband", True),
         "doh": doh_public(cfg),
         "lcd": cfg.get("lcd", "status"),
         "usage": usage_public(),
@@ -1708,7 +1840,10 @@ class Handler(BaseHTTPRequestHandler):
                 prio = max([int(x.get("priority", 1)) for x in cfg["networks"]] + [0]) + 1
                 cfg["networks"] = [x for x in cfg["networks"] if x["ssid"] != ssid]
                 cfg["networks"].append({"ssid": ssid, "psk": psk,
-                                        "hidden": bool(data.get("hidden")), "priority": prio})
+                                        "hidden": bool(data.get("hidden")), "priority": prio,
+                                        # joined from this band's scan list (a typed-in
+                                        # hidden network: unknown); corrected on connect
+                                        "band": None if data.get("hidden") else cfg["radio"]})
                 cfg["enabled"] = True
                 save_cfg(cfg)
                 log("saved network %s, connecting" % ssid)
@@ -1735,7 +1870,7 @@ class Handler(BaseHTTPRequestHandler):
                     save_cfg(cfg)
                     log("uplink radio set to " + NAMES[cfg["radio"]])
             elif path == "/settings":
-                for key in ("keepalive", "autoswitch"):
+                for key in ("keepalive", "autoswitch", "autoband"):
                     if key in data:
                         cfg[key] = bool(data[key])
                         log("%s %s" % (key, "on" if cfg[key] else "off"))
@@ -1817,6 +1952,7 @@ def main():
         # restart of the service deliberately leaves the uplink running).
         STATE["wpa"], STATE["dhcp"] = adopt("wpa"), adopt("dhcp")
         destroy_iface()
+        probe_cleanup()
         stop_doh()
         set_dns([])
         for path in glob.glob("/run/dns.conf.d/resolv.*"):
@@ -1833,12 +1969,15 @@ def main():
                 continue
             if (argv[0].endswith("ui-speed") and "--report=false" in argv) or UPLOAD_URL in argv:
                 PidProc(int(d)).kill()
+    probe_cleanup()
     with LOCK:
         STATE["wpa"], STATE["dhcp"] = adopt("wpa"), adopt("dhcp")
         if STATE["wpa"] and iface_exists():
             st = wpa_status()   # pick up where the last agent left off
             STATE.update(wpa_state=st.get("wpa_state", ""), bssid=st.get("bssid", ""),
                          ssid=st.get("ssid", "") if st.get("wpa_state") == "COMPLETED" else "")
+            if st.get("wpa_state") == "COMPLETED":
+                remember_band(load_cfg(), st.get("ssid", ""))
             wpa_cli("enable_network", "all")   # in case an auto-switch was cut short
     threading.Thread(target=loop, daemon=True).start()
     threading.Thread(target=quality_loop, daemon=True).start()

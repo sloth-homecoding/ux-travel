@@ -281,7 +281,10 @@
       state.saved.forEach(function (s) {
         var f = el("button", { class: "b", on: { click: function () { if (confirm("Forget " + s.ssid + "?")) act("forget", "POST", "forget", { ssid: s.ssid }); } } }, ["Forget"]);
         f.disabled = !!busy;
-        saved.appendChild(el("div", { class: "row" }, [el("span", { text: s.ssid + (s.secured ? "" : " (open)") + (s.hidden ? " (hidden)" : ""), style: "color:inherit" }), f]));
+        var bandTag = s.band === "5g" ? " · 5 GHz" : s.band === "2g" ? " · 2.4 GHz" : "";
+        saved.appendChild(el("div", { class: "row" }, [el("span", { style: "color:inherit" }, [
+          s.ssid + (s.secured ? "" : " (open)") + (s.hidden ? " (hidden)" : ""),
+          el("small", { class: "muted", text: bandTag })]), f]));
       });
       cols.appendChild(saved);
     }
@@ -457,6 +460,11 @@
       el("div", { class: "row" }, [el("span", { text: "Auto-switch" }),
         seg([[false, "Off"], [true, "On"]], !!state.autoswitch, function (v) { act("as", "POST", "settings", { autoswitch: v }); })]),
       el("div", { class: "muted", text: "If the signal stays below −72 dBm, move to a saved network on this band that is at least 10 dB stronger." })]));
+
+    card.appendChild(el("div", { class: "opt" }, [
+      el("div", { class: "row" }, [el("span", { text: "Band auto-switch" }),
+        seg([[false, "Off"], [true, "On"]], state.autoband !== false, function (v) { act("ab", "POST", "settings", { autoband: v }); })]),
+      el("div", { class: "muted", text: "With no internet at all, look for your saved networks on the other band (2.4 or 5 GHz) and switch to it if one is there. Saved networks remember the band they were set up on." })]));
 
     card.appendChild(el("div", { class: "opt" }, [
       el("div", { class: "row" }, [el("span", { text: "Front screen" }),

@@ -23,6 +23,10 @@ Tested on UniFi Express firmware UEX 4.0.26 (UniFi OS 4.0.204, Network 9.0.122).
   support WPA3 (SAE) as a client, so mixed networks are joined over WPA2.
 - 2.4 or 5 GHz uplink. Switching bands asks first and switches back by itself
   if nothing connects within 60 s.
+- Saved networks remember their band. With no internet at all (no Ethernet,
+  Wi-Fi not connected) for 30 s, the router scans the other band from a
+  temporary second interface, without touching the current uplink, and
+  switches bands if a saved network is there (band auto-switch; on by default).
 - The router's own access points stay on the air while the uplink searches
   (the Qualcomm driver otherwise holds them off until the uplink associates).
 - Roams between access points of the same network, and can move to a much
