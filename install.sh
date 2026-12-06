@@ -57,6 +57,9 @@ mkdir -p $T/backup
 [ -f /etc/cron.d/ubnt-report ] && cp -n /etc/cron.d/ubnt-report $T/backup/ubnt-report.cron
 [ -f /etc/cron.d/ubnt-report ] && sed -i "s|^\([^#].*ubnt_report_upload\)|# disabled by travel add-ons: \1|" /etc/cron.d/ubnt-report
 systemctl mask --now analytic-report-monitor.service 2>/dev/null || true
+# ubnt_monitor also caches the CPU load here; once it's stopped the GUI would
+# show the last value forever. Without the file, mcad measures it live.
+rm -f /var/run/cpuload
 
 # Memory: UniFi sets vm.swappiness=1, which drops file cache (slow to reload
 # from the eMMC) before it swaps. With zram, compressing idle memory is cheaper.
