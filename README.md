@@ -39,6 +39,15 @@ Tested on UniFi Express firmware UEX 4.0.26 (UniFi OS 4.0.204, Network 9.0.122).
 - Data usage per Wi-Fi network, with an optional limit and warning.
 - Connection quality for the last hour: signal, gateway latency, packet loss.
 
+**Front screen**
+- A sloth on the UX's little screen (160×80) whenever UniFi has nothing to
+  report. UniFi's own messages (setup, locate, updates, errors) still take
+  over, its night mode still turns the screen off (22:00–08:00), and its
+  "No Internet" screen is skipped while the Wi-Fi uplink is online. Can be
+  switched back to UniFi's default in the panel.
+
+<img src="lcd/sloth.png" alt="The sloth on the front screen" width="320">
+
 **Privacy**
 - Encrypted DNS (DNS-over-HTTPS to Cloudflare or Quad9) for every device,
   using the `dnscrypt-proxy` that ships with the firmware. Pauses itself while
@@ -70,6 +79,7 @@ replies, so the option is hidden.
 | `nginx/shared-runnable-travel.conf` | Hooks into UniFi OS's nginx: injects the two scripts into the GUI, serves them, and puts the API behind the UniFi OS login. |
 | `www/inject.js` | The Travel panel (floating button on every GUI page). |
 | `www/shield.js` | Telemetry blocker; loaded first in `<head>`. |
+| `lcd/sloth.py`, `lcd/sloth.png` | The front-screen picture and the script that draws it (plain Python, no Pillow). The agent shows it through UniFi's own screen program, `udr-ui`, using its built-in `test.image` command. |
 | `zram/zram-swap.sh` | Compressed RAM swap. |
 | `install.sh` | Installs the systemd units and the nginx hook; safe to run again after a firmware update. |
 
@@ -82,7 +92,7 @@ users and needs a custom header on every change (no cross-site requests).
 You need SSH enabled on the UX (UniFi OS → Settings → Control Plane → Console → SSH).
 
 ```bash
-scp -r agent.py udhcpc.sh install.sh nginx www zram root@<ux-ip>:/data/travel/
+scp -r agent.py udhcpc.sh install.sh nginx www lcd zram root@<ux-ip>:/data/travel/
 ssh root@<ux-ip> sh /data/travel/install.sh
 ```
 

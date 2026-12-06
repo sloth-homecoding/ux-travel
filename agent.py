@@ -62,6 +62,7 @@ STATE = {
     "doh": None, "doh_state": "off", "doh_fail": 0, "doh_check": 0.0,
     "garp": 0.0, "usage": None, "usage_ctr": None, "usage_saved": 0.0, "usage_dirty": False,
     "auto": {"phase": "idle", "t": 0.0, "last": 0.0, "enable_at": 0.0},
+    "lcd": None,                  # None: check the front screen now; False: handed back to UniFi
 }
 RADIO_TRIAL_SECS = 60             # switch back if nothing connects on the new band
 AP_DARK_SECS = 15                 # an AP held off-air this long gets restarted
@@ -98,6 +99,7 @@ def load_cfg():
     cfg.setdefault("keepalive", False)
     cfg.setdefault("autoswitch", True)
     cfg.setdefault("doh", "off")             # off / cloudflare / quad9
+    cfg.setdefault("lcd", "sloth")           # sloth / off: the front screen
     return cfg
 
 
@@ -723,6 +725,77 @@ NGINX_DIR = "/data/unifi-core/config/http/colocated/travel"
 NGINX_DST = NGINX_DIR + "/shared-runnable-travel.conf"
 
 
+LCD_SOCK = "/tmp/ui_uds_server"          # udr-ui, UniFi's front-screen program
+LCD_IMAGE = BASE + "/lcd/sloth.png"       # 160x80, drawn by lcd/sloth.py
+LCD_BACKLIGHT = "/sys/class/backlight/backlight/brightness"
+
+
+def lcd_cmd(command, parameter=None):
+    """Send one command to udr-ui (what `udr-ui --command ...` does, minus a
+    5 MB process). udr-ui logs every command to /var/log/ui.log on the flash."""
+    msg = {"command": command, "sender": "travel"}
+    if parameter is not None:
+        msg["parameter"] = parameter
+    try:
+        with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as sk:
+            sk.settimeout(3)
+            sk.connect(LCD_SOCK)
+            sk.sendall(json.dumps(msg).encode())
+            return json.loads(sk.recv(4096).decode() or "{}")
+    except (OSError, ValueError):
+        return None
+
+
+def lcd_screen():
+    r = (lcd_cmd("dump") or {}).get("response") or {}
+    return r.get("screen"), bool(r.get("night.mode"))
+
+
+def lcd_release():
+    """Hand the screen back to udr-ui (a restart puts it back to its own idle screen)."""
+    if lcd_screen()[0] == "test.image":
+        run(["systemctl", "restart", "udr-ui"])
+    STATE["lcd"] = False
+
+
+def ensure_lcd(cfg):
+    """Show the sloth on the front screen whenever UniFi has nothing to say.
+
+    udr-ui owns the screen: when idle, at night and after a restart it shows
+    "blank" with the backlight off, and it shows its own messages (setup,
+    locate, updates, errors). The picture only goes up over that blank screen,
+    and over UniFi's "No Internet" screen while the Wi-Fi uplink is online
+    (UniFi doesn't know about it). Reading the backlight is free; udr-ui is only
+    asked while the screen is dark (once a minute) or every 10 minutes for
+    night mode, which it starts at 22:00 and ends at 08:00 by default."""
+    if cfg.get("lcd", "sloth") != "sloth" or not os.path.exists(LCD_IMAGE):
+        if STATE["lcd"] is not False:
+            lcd_release()
+        return
+    try:
+        with open(LCD_BACKLIGHT) as f:
+            lit = f.read().strip() != "0"
+    except OSError:
+        return
+    if STATE["lcd"] and not (due("lcd_night", 600) if lit else due("lcd", 60)):
+        return
+    screen, night = lcd_screen()
+    STATE["lcd"] = True                         # checked; from here on only on the timers above
+    if screen is None:
+        return
+    wifi_online = STATE["primary"] == "wifi" and STATE["internet"] == "online"
+    if screen not in ("blank", "test.image") and not (screen == "error.internet" and wifi_online):
+        return                                  # UniFi is showing something that matters
+    if night:
+        if lit and screen == "test.image":
+            lcd_cmd("test.backlight", "0")
+        return
+    if screen != "test.image":
+        lcd_cmd("test.image", LCD_IMAGE)
+    if not lit:
+        lcd_cmd("test.backlight", "1")
+
+
 def ensure_nginx():
     """unifi-core wipes colocated/ when it starts, so put the GUI hook back."""
     if time.time() - STATE.get("nginx_check", 0) < 10:
@@ -1136,6 +1209,7 @@ def tick():
     ensure_doh(cfg)
     apply_dns(cfg, primary, lease)
     track_usage()
+    ensure_lcd(cfg)
 
 
 def tick_uplink(cfg):
@@ -1423,6 +1497,7 @@ def status():
         "keepalive": cfg.get("keepalive", False),
         "autoswitch": cfg.get("autoswitch", True),
         "doh": doh_public(cfg),
+        "lcd": cfg.get("lcd", "sloth"),
         "usage": usage_public(),
         "quality": quality_public(),
         "speed": speed_public(),
@@ -1552,6 +1627,11 @@ class Handler(BaseHTTPRequestHandler):
                     if data["doh"] not in list(DOH_SERVERS) + ["off"]:
                         return self.reply(400, {"error": "unknown DNS provider"})
                     cfg["doh"] = data["doh"]
+                if "lcd" in data:
+                    if data["lcd"] not in ("sloth", "off"):
+                        return self.reply(400, {"error": "unknown screen option"})
+                    cfg["lcd"] = data["lcd"]
+                    STATE["lcd"] = None
                 save_cfg(cfg)
                 if data.get("keepalive"):
                     STATE["last_check"] = 0
@@ -1625,6 +1705,7 @@ def main():
         set_dns([])
         for path in glob.glob("/run/dns.conf.d/resolv.*"):
             set_dns([], path=path)
+        lcd_release()
         return
     # A speed test left running by a previous agent would collide with the next one.
     for d in os.listdir("/proc"):

@@ -452,6 +452,11 @@
         seg([[false, "Off"], [true, "On"]], !!state.autoswitch, function (v) { act("as", "POST", "settings", { autoswitch: v }); })]),
       el("div", { class: "muted", text: "If the signal stays below −72 dBm, move to a saved network on this band that is at least 10 dB stronger." })]));
 
+    card.appendChild(el("div", { class: "opt" }, [
+      el("div", { class: "row" }, [el("span", { text: "Front screen" }),
+        seg([["sloth", "Sloth"], ["off", "UniFi default"]], state.lcd || "sloth", function (v) { act("lcd", "POST", "settings", { lcd: v }); })]),
+      el("div", { class: "muted", text: "Shows a sloth on the router’s screen when UniFi has nothing to report. UniFi’s own messages still take over, and the screen goes dark at night." })]));
+
     var m = state.mac || { mode: "default", current: "" };
     if (!MAC_CLONE) {
       card.appendChild(el("div", { class: "opt" }, [row("Uplink MAC", m.current || "—"),
