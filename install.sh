@@ -58,6 +58,14 @@ mkdir -p $T/backup
 [ -f /etc/cron.d/ubnt-report ] && sed -i "s|^\([^#].*ubnt_report_upload\)|# disabled by travel add-ons: \1|" /etc/cron.d/ubnt-report
 systemctl mask --now analytic-report-monitor.service 2>/dev/null || true
 
+# Memory: UniFi sets vm.swappiness=1, which drops file cache (slow to reload
+# from the eMMC) before it swaps. With zram, compressing idle memory is cheaper.
+# networkd-dispatcher has no hook scripts on the UX, so it only uses RAM.
+# Undo: rm /etc/sysctl.d/99_zz_travel.conf; systemctl unmask networkd-dispatcher
+printf "vm.swappiness=60\n" > /etc/sysctl.d/99_zz_travel.conf
+sysctl -q -w vm.swappiness=60
+systemctl mask --now networkd-dispatcher.service 2>/dev/null || true
+
 mkdir -p /data/unifi-core/config/http/colocated/travel
 cp $T/nginx/shared-runnable-travel.conf /data/unifi-core/config/http/colocated/travel/
 

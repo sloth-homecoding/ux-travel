@@ -50,6 +50,12 @@ Tested on UniFi Express firmware UEX 4.0.26 (UniFi OS 4.0.204, Network 9.0.122).
 **Speed-ups**
 - 512 MB zram (lz4) swap ahead of the flash swap file, which makes the GUI
   noticeably faster on the UX's 1 GB of RAM.
+- `vm.swappiness=60` (UniFi ships 1), so idle memory is compressed into zram
+  instead of dropping file cache that has to be re-read from the slow flash.
+- `networkd-dispatcher` is masked: it has no hook scripts on the UX.
+- The agent talks to `wpa_supplicant` over its control socket and re-checks
+  routes and firewall only when something changes (or every 30–60 s), so it
+  stays at a few percent of one core.
 
 **Not working yet:** using a different MAC address for the uplink (to reuse a
 device's hotel login). The driver accepts the address but then hears no scan
@@ -94,7 +100,8 @@ Saved networks, including Wi-Fi passwords, are stored on the router in
 systemctl disable --now travel-agent
 python3 /data/travel/agent.py --teardown
 rm -rf /data/unifi-core/config/http/colocated/travel && systemctl reload nginx
-systemctl unmask analytic-report-monitor
+systemctl unmask analytic-report-monitor networkd-dispatcher
+rm /etc/sysctl.d/99_zz_travel.conf
 cp /data/travel/backup/ubnt-report.cron /etc/cron.d/ubnt-report
 systemctl disable --now zram-swap && rm /etc/systemd/system/zram-swap.service /etc/systemd/system/travel-agent.service
 rm -rf /data/travel /data/zram

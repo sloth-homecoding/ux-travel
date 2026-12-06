@@ -27,6 +27,7 @@ import json
 import os
 import re
 import signal
+import socket
 import subprocess
 import threading
 import time
@@ -56,6 +57,7 @@ STATE = {
     "radio_trial": None,          # {"from","to","until"} while a band switch is on probation
     "disc_since": 0.0, "scan_interval": 0,
     "ap_check": 0.0, "ap_dark": {}, "ap_bounced": {},
+    "due": {}, "net_sig": None, "eth_cache": (0.0, None),
     "primary": "",                # "wifi" / "ethernet" / "none": who carries LAN traffic
     "doh": None, "doh_state": "off", "doh_fail": 0, "doh_check": 0.0,
     "garp": 0.0, "usage": None, "usage_ctr": None, "usage_saved": 0.0, "usage_dirty": False,
@@ -108,7 +110,42 @@ def save_cfg(cfg):
 
 
 def wpa_cli(*args, timeout=10):
-    return run(["wpa_cli", "-p", WPA_CTRL, "-i", IFACE] + list(args), timeout)
+    """Send a command to wpa_supplicant's control socket, like `wpa_cli` but
+    without starting a process for every query. Returns (rc, reply)."""
+    cmd = " ".join([str(args[0]).upper()] + [str(a) for a in args[1:]])
+    local = "%s/.ctl-%d-%d" % (RUN, os.getpid(), threading.get_ident())
+    sk = socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM)
+    try:
+        try:
+            os.unlink(local)
+        except OSError:
+            pass
+        sk.bind(local)
+        sk.settimeout(timeout)
+        sk.connect(os.path.join(WPA_CTRL, IFACE))
+        sk.send(cmd.encode())
+        while True:
+            reply = sk.recv(65536).decode(errors="replace")
+            if not reply.startswith("<"):        # skip unsolicited events
+                break
+        return (1 if reply.startswith("FAIL") else 0), reply
+    except OSError as e:
+        return 1, str(e)
+    finally:
+        sk.close()
+        try:
+            os.unlink(local)
+        except OSError:
+            pass
+
+
+def due(key, every):
+    """True at most once per `every` seconds for `key` (and on first use)."""
+    now = time.time()
+    if now - STATE["due"].get(key, 0) >= every:
+        STATE["due"][key] = now
+        return True
+    return False
 
 
 def kv(text):
@@ -160,10 +197,10 @@ def set_independent(dev):
 
 
 def keep_aps_up(dev, associated):
-    """Every 10 s: re-assert the flag (UniFi re-provisioning resets it) and
+    """Every 30 s: re-assert the flag (UniFi re-provisioning resets it) and
     restart any AP that the uplink's scanning still holds off the air."""
     now = time.time()
-    if now - STATE["ap_check"] < 10:
+    if now - STATE["ap_check"] < 30:
         return
     STATE["ap_check"] = now
     set_independent(dev)
@@ -251,12 +288,14 @@ def ensure_iface(cfg):
         with open(MAC_FILE, "w") as f:
             f.write(mac)
         log("created %s on %s%s" % (IFACE, dev, " with MAC " + mac if mac else ""))
+        STATE["due"].pop("iface", None)
         # The QCA driver otherwise keeps every AP on this radio off the air until
         # the uplink associates, so a missing upstream network kills local Wi-Fi.
         set_independent(dev)
-    # never let the hotel network hand the UX an IPv6 address
-    run(["sysctl", "-q", "-w", "net.ipv6.conf.%s.disable_ipv6=1" % IFACE])
-    run(["ip", "link", "set", IFACE, "up"])
+    if due("iface", 60):
+        # never let the hotel network hand the UX an IPv6 address
+        run(["sysctl", "-q", "-w", "net.ipv6.conf.%s.disable_ipv6=1" % IFACE])
+        run(["ip", "link", "set", IFACE, "up"])
     return True
 
 
@@ -427,10 +466,10 @@ def dhcp_signal(sig):
         p.send_signal(sig)
 
 
-def wpa_status():
+def wpa_status(stats=True):
     rc, out = wpa_cli("status")
     st = kv(out) if rc == 0 else {}
-    if st.get("wpa_state") == "COMPLETED":
+    if stats and st.get("wpa_state") == "COMPLETED":
         st.update(link_stats())
     return st
 
@@ -550,6 +589,12 @@ def ensure_arp():
 
 def apply_net(lease, cfg):
     ip, subnet, router = lease.get("ip"), lease.get("subnet"), lease.get("router")
+    sig = (ip, subnet, router, wan_choice(cfg, ip or ""))
+    if sig == STATE["net_sig"] and not due("net", 30):
+        if ip:
+            announce(ip)
+        return
+    STATE["net_sig"] = sig
     if not (ip and subnet and router):
         clear_net()
         return
@@ -1103,14 +1148,15 @@ def tick_uplink(cfg):
         return {}
     if not ensure_iface(cfg):
         return {}
-    ensure_firewall()
+    if due("fw", 60):
+        ensure_firewall()
     ensure_wpa(cfg if want else dict(cfg, enabled=False))
     if not want:
         stop_proc("dhcp")
         clear_net()
         return {}
     ensure_dhcp()
-    st = wpa_status()
+    st = wpa_status(stats=False)
     state, bssid = st.get("wpa_state", ""), st.get("bssid", "")
     if state != STATE["wpa_state"] or bssid != STATE["bssid"]:
         log("wifi %s %s %s" % (state, st.get("ssid", ""), bssid))
@@ -1307,6 +1353,15 @@ def speed_stop():
 
 # ---------------------------------------------------------------- API
 def eth1_info():
+    t, val = STATE["eth_cache"]
+    if val is not None and time.time() - t < 2.5:
+        return val
+    val = eth1_info_now()
+    STATE["eth_cache"] = (time.time(), val)
+    return val
+
+
+def eth1_info_now():
     rc, out = run(["ip", "-4", "-o", "addr", "show", "dev", "eth1"])
     ip = out.split()[3] if rc == 0 and len(out.split()) > 3 else ""
     try:
@@ -1552,6 +1607,8 @@ class Handler(BaseHTTPRequestHandler):
                 return self.reply(200, {"ok": True})
             else:
                 return self.reply(404, {"error": "not found"})
+            STATE["due"].clear()
+            STATE.update(net_sig=None, eth_cache=(0.0, None))
             tick()
             return self.reply(200, status())
 
