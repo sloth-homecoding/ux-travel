@@ -832,7 +832,11 @@ def lcd_content(cfg):
 def lcd_draw(content):
     """Render the picture (only when it changed) and return its path. A new
     file name each time, so udr-ui can't show a cached copy."""
-    key = hashlib.sha1(json.dumps(content, sort_keys=True).encode()).hexdigest()[:10]
+    try:
+        layout = os.path.getmtime(BASE + "/lcd/screen.py")   # redraw after a layout update
+    except OSError:
+        layout = 0
+    key = hashlib.sha1(json.dumps([content, layout], sort_keys=True).encode()).hexdigest()[:10]
     path = "%s/lcd-%s.png" % (RUN, key)
     if not os.path.exists(path):
         if BASE + "/lcd" not in sys.path:

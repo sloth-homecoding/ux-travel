@@ -300,13 +300,37 @@ def width(s, f, size, track=0.0):
     return sum(f.advance(f.gid(c)) * sc for c in s) + track * max(0, len(s) - 1)
 
 
-def fit(s, f, room, sizes=(18, 17, 16, 15, 14, 13, 12)):
-    """Largest size at which s fits in room px; else the smallest, cut with an ellipsis."""
+# The front window is an oval: the panel's corners and edges are hidden behind
+# it. Text is kept inside this ellipse (half-axes in px, centred on the panel).
+OVAL_A, OVAL_B = 88.0, 46.0
+PAD = 3                                         # extra clearance from the oval's edge
+
+
+def room(top, bottom):
+    """Usable width, centred, for text that spans rows top..bottom."""
+    w = float(W)
+    for y in (top, bottom):
+        dy = abs(y - H / 2)
+        if dy >= OVAL_B:
+            return 0.0
+        w = min(w, 2 * OVAL_A * math.sqrt(1 - (dy / OVAL_B) ** 2))
+    return max(0.0, w - 2 * PAD)
+
+
+def extent(base, size):
+    """Rows a line of Lato at this size and baseline covers (caps to descenders)."""
+    return base - 0.73 * size, base + 0.22 * size
+
+
+def fit(s, f, base, sizes=(17, 16, 15, 14, 13, 12)):
+    """Largest size at which s fits the oval on this baseline; else the
+    smallest, cut with an ellipsis."""
     for size in sizes:
-        if width(s, f, size) <= room:
+        if width(s, f, size) <= room(*extent(base, size)):
             return s, size
     size = sizes[-1]
-    while s and width(s + "…", f, size) > room:
+    limit = room(*extent(base, size))
+    while s and width(s + "…", f, size) > limit:
         s = s[:-1]
     return s.rstrip() + "…", size
 
@@ -326,21 +350,30 @@ def clean(s):
 
 def render(sections, path=None):
     """sections: two dicts with label, text, dim (grey text), and optionally
-    badge (short status word) and color (a COLORS key). Returns PNG bytes."""
+    badge (short status word) and color (a COLORS key). Returns PNG bytes.
+    Everything is centred and kept inside the oval window (see OVAL_A/B)."""
     bold, regular = font("Bold"), font("Regular")
     cv = Canvas(BG)
+    cx = W / 2
     for i, s in enumerate(sections[:2]):
-        y0 = i * 40
+        label_base, text_base = (17, 35) if i == 0 else (51, 69)
         if i:
-            cv.rect(8, 39, W - 8, 40, RULE)
-        cv.text(8, y0 + 13, s["label"].upper(), bold, 9, LABEL, track=0.8)
-        if s.get("badge"):
+            cv.rect(int(cx - 24), 42, int(cx + 24), 43, RULE)
+        label = s["label"].upper()
+        lw = width(label, bold, 9, 0.8)
+        if s.get("badge"):                      # "LABEL  • STATUS", centred as one line
             col = COLORS.get(s.get("color"), COLORS["grey"])
-            bw = width(s["badge"].upper(), bold, 9, 0.6)
-            cv.text(W - 8 - bw, y0 + 13, s["badge"].upper(), bold, 9, col, track=0.6)
-            cv.dot(W - 8 - bw - 6, y0 + 10, 2.4, col)
-        txt, size = fit(clean(s["text"]) or "—", regular if s.get("dim") else bold, W - 16)
-        cv.text(8, y0 + 33, txt, regular if s.get("dim") else bold, size, DIM if s.get("dim") else TEXT)
+            badge = s["badge"].upper()
+            bw = width(badge, bold, 9, 0.6)
+            x = cx - (lw + 13 + bw) / 2
+            cv.text(x, label_base, label, bold, 9, LABEL, track=0.8)
+            cv.dot(x + lw + 6.5, label_base - 3.2, 2.2, col)
+            cv.text(x + lw + 13, label_base, badge, bold, 9, col, track=0.6)
+        else:
+            cv.text(cx - lw / 2, label_base, label, bold, 9, LABEL, track=0.8)
+        f = regular if s.get("dim") else bold
+        txt, size = fit(clean(s["text"]) or "—", f, text_base)
+        cv.text(cx - width(txt, f, size) / 2, text_base, txt, f, size, DIM if s.get("dim") else TEXT)
     global LAST
     LAST = cv
     data = cv.png()
@@ -363,6 +396,12 @@ if __name__ == "__main__":
     ], out)
     if len(sys.argv) > 3:                       # nearest-neighbour enlargement for a preview
         k = int(sys.argv[3])
+        if len(sys.argv) > 4:                   # outline the assumed oval window
+            for t in range(720):
+                a = math.radians(t / 2)
+                x, y = int(cx := W / 2 + OVAL_A * math.cos(a)), int(H / 2 + OVAL_B * math.sin(a))
+                if 0 <= x < W and 0 <= y < H:
+                    LAST.px[y][x] = [255, 0, 255]
         big = bytearray()
         for row in LAST.px:
             line = b"".join(bytes(max(0, min(255, int(v + 0.5))) for v in p) * k for p in row)
