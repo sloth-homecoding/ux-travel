@@ -64,7 +64,7 @@ UniFi OS web interface to control it. Includes everything in path 1.
 
 ![The Travel panel in the UniFi OS web interface](docs/panel.jpg)
 
-<img src="docs/join.jpg" alt="Joining a network from the scan list" width="440">
+<img src="docs/join.jpg" alt="The scan list, and saved networks with the band each was set up on" width="440">
 
 *Network names, addresses and the provider are placeholders.*
 
