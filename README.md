@@ -180,3 +180,9 @@ To remove the speed-up too, see [Remove the speed-up](#remove-the-speed-up).
 The Wi-Fi uplink is firewalled like a WAN: nothing from it can reach the
 router or the LAN except replies. The API answers only logged-in UniFi OS
 users and needs a custom header on every change (no cross-site requests).
+
+## License
+
+GNU General Public License v3.0; see [LICENSE](LICENSE). You may use, change
+and share this code; if you share a changed version, it must be under the GPL
+too, with its source.
