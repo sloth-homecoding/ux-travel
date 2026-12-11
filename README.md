@@ -17,6 +17,13 @@ Tested on UniFi Express firmware UEX 4.0.26 (UniFi OS 4.0.204, Network 9.0.122).
 Console → SSH). Everything is kept in `/data`, which survives firmware updates;
 after an update, run the install command again to put the system services back.
 
+Both start from a copy of this repository on your computer:
+
+```bash
+git clone https://github.com/sloth-homecoding/ux-travel.git
+cd ux-travel
+```
+
 ---
 
 ## Path 1: Speed-up only
@@ -31,7 +38,7 @@ after an update, run the install command again to put the system services back.
 
 ### Install the speed-up
 
-From a copy of this repository on your computer:
+From the `ux-travel` folder on your computer:
 
 ```bash
 scp -r zram root@<ux-ip>:/data/
@@ -95,11 +102,11 @@ UniFi OS web interface to control it. Includes everything in path 1.
 - The UX's little screen (160×80) shows the uplink in use (the Wi-Fi
   network's name, or Ethernet) with its status (online, login needed, no
   internet…), and the router's own Wi-Fi network with the number of connected
-  devices, whenever UniFi has nothing to report. UniFi's own
-  messages (setup, locate, updates, errors) still take over, its night mode
-  still turns the screen off (22:00–08:00), and its "No Internet" screen is
-  skipped while the Wi-Fi uplink is online. Can be switched back to UniFi's
-  default in the panel.
+  devices, whenever UniFi has nothing to report.
+- UniFi's own messages (setup, locate, updates, errors) still take over, its
+  night mode still turns the screen off (22:00–08:00), and its "No Internet"
+  screen is skipped while the Wi-Fi uplink is online. Can be switched back to
+  UniFi's default in the panel.
 
 <img src="docs/screen.png" alt="The front screen: the uplink, and the router's Wi-Fi with its device count" width="320">
 
@@ -123,9 +130,10 @@ replies, so the option is hidden.
 
 ### Install the travel router
 
-From a copy of this repository on your computer:
+From the `ux-travel` folder on your computer:
 
 ```bash
+ssh root@<ux-ip> mkdir -p /data/travel
 scp -r agent.py udhcpc.sh install.sh nginx www lcd zram root@<ux-ip>:/data/travel/
 ssh root@<ux-ip> sh /data/travel/install.sh
 ```
@@ -141,7 +149,8 @@ UniFi's cloud connection (remote access, the UniFi app) work normally.
 
 ### Remove the travel router
 
-This removes the travel add-ons and keeps the speed-up:
+This removes the travel add-ons and keeps the speed-up. Run these on the UX
+(`ssh root@<ux-ip>`):
 
 ```bash
 systemctl disable --now travel-agent
