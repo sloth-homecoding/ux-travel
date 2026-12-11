@@ -1,13 +1,59 @@
 # ux-travel
 
-Turns a **UniFi Express (UX)** into a travel router: it joins an existing
-Wi-Fi network (hotel, café, phone hotspot) as its internet uplink, and adds a
-**Travel** panel to the UniFi OS web interface to control it.
+Add-ons for the **UniFi Express (UX)**. There are two ways to use this
+repository:
 
-Unofficial and not supported by Ubiquiti. It runs as root next to UniFi's own
+| | What you get | Install |
+| --- | --- | --- |
+| **1. Speed-up only** | A faster UniFi OS and Network app on the UX's 1 GB of RAM: compressed RAM swap (zram) and memory tuning. Nothing else changes. | [Path 1](#path-1-speed-up-only) |
+| **2. Travel router** | Everything in path 1, plus: the UX joins hotel, café or hotspot Wi-Fi as its internet uplink, with a **Travel** panel in the UniFi OS web interface. | [Path 2](#path-2-travel-router) |
+
+Unofficial and not supported by Ubiquiti. Both run as root next to UniFi's own
 services; use at your own risk.
 
 Tested on UniFi Express firmware UEX 4.0.26 (UniFi OS 4.0.204, Network 9.0.122).
+
+**Both paths need SSH** enabled on the UX (UniFi OS → Settings → Control Plane →
+Console → SSH). Everything is kept in `/data`, which survives firmware updates;
+after an update, run the install command again to put the system services back.
+
+---
+
+## Path 1: Speed-up only
+
+- **512 MB zram swap** (lz4), used ahead of the swap file on the slow flash.
+  Idle memory gets compressed (about 3× on a UX) instead of written to flash,
+  which makes the web interface noticeably faster.
+- **`vm.swappiness=60`** (UniFi ships 1), so idle memory is compressed into
+  zram instead of dropping file cache that then has to be re-read from flash.
+- **`networkd-dispatcher` masked**: it has no hook scripts on the UX, so it
+  only uses RAM.
+
+### Install the speed-up
+
+From a copy of this repository on your computer:
+
+```bash
+scp -r zram root@<ux-ip>:/data/
+ssh root@<ux-ip> sh /data/zram/install.sh
+```
+
+It takes effect right away; no reboot needed. Check it with
+`ssh root@<ux-ip> cat /proc/swaps` (look for `/dev/zram0`).
+
+### Remove the speed-up
+
+```bash
+ssh root@<ux-ip> 'sh /data/zram/install.sh uninstall && rm -rf /data/zram'
+```
+
+---
+
+## Path 2: Travel router
+
+Turns the UX into a travel router: it joins an existing Wi-Fi network (hotel,
+café, phone hotspot) as its internet uplink, and adds a **Travel** panel to the
+UniFi OS web interface to control it. Includes everything in path 1.
 
 ![The Travel panel in the UniFi OS web interface](docs/panel.jpg)
 
@@ -15,7 +61,7 @@ Tested on UniFi Express firmware UEX 4.0.26 (UniFi OS 4.0.204, Network 9.0.122).
 
 *Network names, addresses and the provider are placeholders.*
 
-## Features
+### Features
 
 **Wi-Fi uplink**
 - Scan, join (WPA2, WPA2/WPA3 mixed, open, hidden), remember and forget networks
@@ -66,11 +112,7 @@ Tested on UniFi Express firmware UEX 4.0.26 (UniFi OS 4.0.204, Network 9.0.122).
 - Internet checks go to Cloudflare (`cp.cloudflare.com`), every 5 minutes.
 
 **Speed-ups**
-- 512 MB zram (lz4) swap ahead of the flash swap file, which makes the GUI
-  noticeably faster on the UX's 1 GB of RAM.
-- `vm.swappiness=60` (UniFi ships 1), so idle memory is compressed into zram
-  instead of dropping file cache that has to be re-read from the slow flash.
-- `networkd-dispatcher` is masked: it has no hook scripts on the UX.
+- Everything in [path 1](#path-1-speed-up-only).
 - The agent talks to `wpa_supplicant` over its control socket and re-checks
   routes and firewall only when something changes (or every 30–60 s), so it
   stays at a few percent of one core.
@@ -79,7 +121,41 @@ Tested on UniFi Express firmware UEX 4.0.26 (UniFi OS 4.0.204, Network 9.0.122).
 device's hotel login). The driver accepts the address but then hears no scan
 replies, so the option is hidden.
 
-## How it works
+### Install the travel router
+
+From a copy of this repository on your computer:
+
+```bash
+scp -r agent.py udhcpc.sh install.sh nginx www lcd zram root@<ux-ip>:/data/travel/
+ssh root@<ux-ip> sh /data/travel/install.sh
+```
+
+Then open the UniFi OS web interface and click **Travel** in the bottom-right corner.
+
+Saved networks, including Wi-Fi passwords, are stored on the router in
+`/data/travel/config.json` (mode 0600). They are never in this repository.
+
+UniFi OS keeps reporting the internet as down while the Wi-Fi uplink is in
+use: its own WAN monitor only checks the Ethernet port. Internet access and
+UniFi's cloud connection (remote access, the UniFi app) work normally.
+
+### Remove the travel router
+
+This removes the travel add-ons and keeps the speed-up:
+
+```bash
+systemctl disable --now travel-agent
+python3 /data/travel/agent.py --teardown
+rm -rf /data/unifi-core/config/http/colocated/travel && systemctl reload nginx
+systemctl unmask analytic-report-monitor
+cp /data/travel/backup/ubnt-report.cron /etc/cron.d/ubnt-report
+rm /etc/systemd/system/travel-agent.service && systemctl daemon-reload
+rm -rf /data/travel
+```
+
+To remove the speed-up too, see [Remove the speed-up](#remove-the-speed-up).
+
+### How it works
 
 | Piece | What it does |
 | --- | --- |
@@ -89,39 +165,9 @@ replies, so the option is hidden.
 | `www/inject.js` | The Travel panel (floating button on every GUI page). |
 | `www/shield.js` | Telemetry blocker; loaded first in `<head>`. |
 | `lcd/screen.py` | Draws the front-screen picture in plain Python (the UX has no Pillow): a small TrueType reader and anti-aliased rasterizer using the Lato fonts that ship with UniFi's web apps. The agent shows it through UniFi's own screen program, `udr-ui`, using its built-in `test.image` command. |
-| `zram/zram-swap.sh` | Compressed RAM swap. |
-| `install.sh` | Installs the systemd units and the nginx hook; safe to run again after a firmware update. |
+| `zram/install.sh`, `zram/zram-swap.sh` | The speed-up (path 1); the travel install runs it too. |
+| `install.sh` | Installs the travel add-ons (systemd unit, nginx hook, privacy changes) and runs the speed-up installer; safe to run again after a firmware update. |
 
 The Wi-Fi uplink is firewalled like a WAN: nothing from it can reach the
 router or the LAN except replies. The API answers only logged-in UniFi OS
 users and needs a custom header on every change (no cross-site requests).
-
-## Install
-
-You need SSH enabled on the UX (UniFi OS → Settings → Control Plane → Console → SSH).
-
-```bash
-scp -r agent.py udhcpc.sh install.sh nginx www lcd zram root@<ux-ip>:/data/travel/
-ssh root@<ux-ip> sh /data/travel/install.sh
-```
-
-Then open the UniFi OS web interface and click **Travel** in the bottom-right corner.
-
-Everything lives in `/data`, which survives firmware updates. After an
-update, run `sh /data/travel/install.sh` again to restore the systemd units.
-
-Saved networks, including Wi-Fi passwords, are stored on the router in
-`/data/travel/config.json` (mode 0600). They are never in this repository.
-
-## Uninstall
-
-```bash
-systemctl disable --now travel-agent
-python3 /data/travel/agent.py --teardown
-rm -rf /data/unifi-core/config/http/colocated/travel && systemctl reload nginx
-systemctl unmask analytic-report-monitor networkd-dispatcher
-rm /etc/sysctl.d/99_zz_travel.conf
-cp /data/travel/backup/ubnt-report.cron /etc/cron.d/ubnt-report
-systemctl disable --now zram-swap && rm /etc/systemd/system/zram-swap.service /etc/systemd/system/travel-agent.service
-rm -rf /data/travel /data/zram
-```

@@ -5,7 +5,7 @@
 # Copy this repository to /data/travel on the UX first (see README.md).
 set -e
 T=/data/travel
-chmod 755 $T/agent.py $T/udhcpc.sh $T/install.sh
+chmod 755 $T/agent.py $T/udhcpc.sh $T/install.sh $T/zram/install.sh $T/zram/zram-swap.sh
 [ -f $T/config.json ] && chmod 600 $T/config.json
 
 cat > /etc/systemd/system/travel-agent.service <<EOF
@@ -27,29 +27,6 @@ KillMode=process
 WantedBy=multi-user.target
 EOF
 
-# zram swap: compressed RAM ahead of the slow flash swap file
-if [ -f $T/zram/zram-swap.sh ]; then
-  mkdir -p /data/zram
-  cp $T/zram/zram-swap.sh /data/zram/zram-swap.sh
-  chmod 755 /data/zram/zram-swap.sh
-fi
-if [ -x /data/zram/zram-swap.sh ] && [ ! -f /etc/systemd/system/zram-swap.service ]; then
-cat > /etc/systemd/system/zram-swap.service <<EOF
-[Unit]
-Description=Compressed RAM swap (zram, lz4)
-DefaultDependencies=no
-After=local-fs.target ui-swapfile.service
-Before=sysinit.target
-[Service]
-Type=oneshot
-RemainAfterExit=true
-ExecStart=/data/zram/zram-swap.sh start
-ExecStop=/data/zram/zram-swap.sh stop
-[Install]
-WantedBy=sysinit.target
-EOF
-fi
-
 # Privacy: stop Ubiquiti's daily system report (ubnt_monitor) and its hourly
 # upload. Undo: systemctl unmask analytic-report-monitor &&
 #   cp $T/backup/ubnt-report.cron /etc/cron.d/ubnt-report
@@ -61,19 +38,15 @@ systemctl mask --now analytic-report-monitor.service 2>/dev/null || true
 # show the last value forever. Without the file, mcad measures it live.
 rm -f /var/run/cpuload
 
-# Memory: UniFi sets vm.swappiness=1, which drops file cache (slow to reload
-# from the eMMC) before it swaps. With zram, compressing idle memory is cheaper.
-# networkd-dispatcher has no hook scripts on the UX, so it only uses RAM.
-# Undo: rm /etc/sysctl.d/99_zz_travel.conf; systemctl unmask networkd-dispatcher
-printf "vm.swappiness=60\n" > /etc/sysctl.d/99_zz_travel.conf
-sysctl -q -w vm.swappiness=60
-systemctl mask --now networkd-dispatcher.service 2>/dev/null || true
+# Speed-up (zram swap, swappiness, networkd-dispatcher): its own installer, so
+# it can also be installed without the travel add-ons.
+rm -f /etc/sysctl.d/99_zz_travel.conf      # older versions kept swappiness here
+sh $T/zram/install.sh
 
 mkdir -p /data/unifi-core/config/http/colocated/travel
 cp $T/nginx/shared-runnable-travel.conf /data/unifi-core/config/http/colocated/travel/
 
 systemctl daemon-reload
-systemctl enable zram-swap.service 2>/dev/null || true
 systemctl enable --now travel-agent.service
 systemctl restart travel-agent.service
 nginx -t 2>/dev/null && systemctl reload nginx
