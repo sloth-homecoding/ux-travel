@@ -788,11 +788,12 @@ def unescape_ssid(s):
         return s
 
 
-def broadcast_ssids():
-    """SSIDs of the router's own access points, from hostapd's control sockets."""
-    if not due("ap_ssids", 60) and "ap_ssids" in STATE:
-        return STATE["ap_ssids"]
-    names = []
+def local_wifi():
+    """The router's own access points, from hostapd's control sockets:
+    (SSIDs, number of connected devices). Refreshed every 30 s."""
+    if not due("ap_info", 30) and "ap_info" in STATE:
+        return STATE["ap_info"]
+    names, devices = [], 0
     for path in sorted(glob.glob(HOSTAPD_CTRL + "/*")):
         if path.endswith(".pid"):
             continue
@@ -801,6 +802,7 @@ def broadcast_ssids():
             os.unlink(local)
         except OSError:
             pass
+        ssid = ""
         try:
             with socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM) as sk:
                 sk.bind(local)
@@ -808,8 +810,12 @@ def broadcast_ssids():
                 sk.connect(path)
                 sk.send(b"GET_CONFIG")
                 ssid = kv(sk.recv(4096).decode(errors="replace")).get("ssid", "")
+                sk.send(b"STATUS")
+                st = kv(sk.recv(8192).decode(errors="replace"))
+                devices += sum(int(v) for k, v in st.items()
+                               if k.startswith("num_sta[") and v.isdigit())
         except OSError:
-            ssid = ""
+            pass
         finally:
             try:
                 os.unlink(local)
@@ -818,8 +824,8 @@ def broadcast_ssids():
         ssid = unescape_ssid(ssid)
         if ssid and ssid not in names:
             names.append(ssid)
-    STATE["ap_ssids"] = names
-    return names
+    STATE["ap_info"] = (names, devices)
+    return names, devices
 
 
 def lcd_content(cfg):
@@ -838,8 +844,13 @@ def lcd_content(cfg):
         searching = cfg["enabled"] and cfg["networks"]
         up = {"label": "Uplink", "text": "Searching…" if searching else "Not connected", "dim": True,
               "badge": "Offline", "color": "red"}
-    aps = broadcast_ssids()
-    ap = {"label": "Broadcasting", "text": " · ".join(aps) if aps else "Wi-Fi off", "dim": not aps}
+    aps, devices = local_wifi()
+    if aps:
+        ap = {"label": "Wi-Fi", "text": " · ".join(aps),
+              "badge": "%d device%s" % (devices, "" if devices == 1 else "s") if devices else "No devices",
+              "color": "blue" if devices else "grey"}
+    else:
+        ap = {"label": "Wi-Fi", "text": "Off", "dim": True}
     return [up, ap]
 
 

@@ -392,7 +392,7 @@ if __name__ == "__main__":
         FONT_DIRS = (sys.argv[2],) + FONT_DIRS
     data = render([
         {"label": "Uplink", "text": "Hotel-Guest-5G", "badge": "Online", "color": "green"},
-        {"label": "Broadcasting", "text": "travel"},
+        {"label": "Wi-Fi", "text": "travel", "badge": "3 devices", "color": "blue"},
     ], out)
     if len(sys.argv) > 3:                       # nearest-neighbour enlargement for a preview
         k = int(sys.argv[3])

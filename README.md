@@ -94,14 +94,14 @@ UniFi OS web interface to control it. Includes everything in path 1.
 **Front screen**
 - The UX's little screen (160×80) shows the uplink in use (the Wi-Fi
   network's name, or Ethernet) with its status (online, login needed, no
-  internet…), and the network it broadcasts, whenever UniFi has nothing to
-  report. UniFi's own
+  internet…), and the router's own Wi-Fi network with the number of connected
+  devices, whenever UniFi has nothing to report. UniFi's own
   messages (setup, locate, updates, errors) still take over, its night mode
   still turns the screen off (22:00–08:00), and its "No Internet" screen is
   skipped while the Wi-Fi uplink is online. Can be switched back to UniFi's
   default in the panel.
 
-<img src="docs/screen.png" alt="The front screen: Wi-Fi uplink and broadcast network" width="320">
+<img src="docs/screen.png" alt="The front screen: the uplink, and the router's Wi-Fi with its device count" width="320">
 
 **Privacy**
 - Encrypted DNS (DNS-over-HTTPS to Cloudflare or Quad9) for every device,
