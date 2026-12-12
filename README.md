@@ -124,9 +124,7 @@ UniFi OS web interface to control it. Includes everything in path 1.
   routes and firewall only when something changes (or every 30–60 s), so it
   stays at a few percent of one core.
 
-**Not working yet:** using a different MAC address for the uplink (to reuse a
-device's hotel login). The driver accepts the address but then hears no scan
-replies, so the option is hidden.
+See also [Known issues and compromises](#known-issues-and-compromises).
 
 ### Install the travel router
 
@@ -143,9 +141,8 @@ Then open the UniFi OS web interface and click **Travel** in the bottom-right co
 Saved networks, including Wi-Fi passwords, are stored on the router in
 `/data/travel/config.json` (mode 0600). They are never in this repository.
 
-UniFi OS keeps reporting the internet as down while the Wi-Fi uplink is in
-use: its own WAN monitor only checks the Ethernet port. Internet access and
-UniFi's cloud connection (remote access, the UniFi app) work normally.
+UniFi OS will report the internet as down while the Wi-Fi uplink is in use;
+see [Known issues and compromises](#known-issues-and-compromises).
 
 ### Remove the travel router
 
@@ -163,6 +160,35 @@ rm -rf /data/travel
 ```
 
 To remove the speed-up too, see [Remove the speed-up](#remove-the-speed-up).
+
+### Known issues and compromises
+
+**UniFi says the internet is down while the Wi-Fi uplink is in use.**
+UniFi OS only watches its Ethernet WAN port. While the router is on Wi-Fi, its
+Internet panel shows 0% uptime, a broken line between ISP and Express and
+"Internet Disconnected", and it may send "Primary Internet service down"
+alerts. This is cosmetic: devices on the router have internet as normal, and so
+does UniFi itself (remote access, the UniFi app). The Travel panel and
+the front screen show the real state.
+
+<img src="docs/unifi-internet-down.jpg" alt="UniFi's Internet panel showing 0% uptime and Internet Disconnected while the Wi-Fi uplink is working" width="320">
+
+**WPA3-only networks can't be joined.** The UX's Wi-Fi driver doesn't support
+WPA3 (SAE) as a client. Mixed WPA2/WPA3 networks work (over WPA2); WPA3-only
+networks are greyed out in the scan list.
+
+**The router's Wi-Fi shares the uplink's channel.** On the band used for the
+uplink, the router's own access point has to sit on the same channel as the
+network it joined. It moves when the uplink does, and your devices on that
+band may drop for a moment. On 5 GHz that can be a DFS (radar) channel that
+some older devices don't use.
+
+**The uplink can't use a different MAC address yet** (to reuse a device's
+hotel login). The driver accepts the address but then hears no scan replies,
+so the option is hidden.
+
+**Only tested on UEX 4.0.26.** Other firmware may change the services this
+relies on; after any update, run the install command again.
 
 ### How it works
 
