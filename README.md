@@ -11,11 +11,15 @@ repository:
 Unofficial and not supported by Ubiquiti. Both run as root next to UniFi's own
 services; use at your own risk.
 
-Tested on UniFi Express firmware UEX 4.0.26 (UniFi OS 4.0.204, Network 9.0.122).
+Tested on UniFi Express firmware UEX 4.0.26 and 4.0.27 (UniFi OS 4.0.204,
+Network 9.0.122).
 
 **Both paths need SSH** enabled on the UX (UniFi OS → Settings → Control Plane →
-Console → SSH). Everything is kept in `/data`, which survives firmware updates;
-after an update, run the install command again to put the system services back.
+Console → SSH). Everything is kept in `/data`, which survives firmware updates.
+An update can still remove settings kept elsewhere (4.0.27 deleted the memory
+tuning, for example): the travel router puts them back by itself (see
+[Staying installed](#staying-installed)); for the speed-up alone, run its
+install command again after an update.
 
 Both start from a copy of this repository on your computer:
 
@@ -124,6 +128,13 @@ UniFi OS web interface to control it. Includes everything in path 1.
   routes and firewall only when something changes (or every 30–60 s), so it
   stays at a few percent of one core.
 
+**Self-repair**
+- Every 5 minutes the agent checks everything the installer set up outside
+  `/data` (its own service, the speed-up, the privacy changes) and puts back
+  whatever a firmware update or UniFi has overwritten, without dropping the
+  uplink. The GUI hook is checked every 10 s. Repairs show under Device →
+  Recent events in the panel.
+
 See also [Known issues and compromises](#known-issues-and-compromises).
 
 ### Install the travel router
@@ -143,6 +154,35 @@ Saved networks, including Wi-Fi passwords, are stored on the router in
 
 UniFi OS will report the internet as down while the Wi-Fi uplink is in use;
 see [Known issues and compromises](#known-issues-and-compromises).
+
+### Staying installed
+
+The agent repairs its setup by itself (see Self-repair above). The one thing it
+can't fix is its own service being gone after a reboot, since then it doesn't
+start. The **Travel** button turns red and the panel says so; without the agent
+there's no Wi-Fi uplink, but the router's own network and SSH still work.
+Restore everything from a computer on that network (no internet needed, the
+files are all on the router):
+
+```bash
+ssh root@<ux-ip> sh /data/travel/install.sh
+```
+
+### Back up your settings
+
+Saved networks (with their Wi-Fi passwords), data usage and speed-test history
+live only on the router, and a factory reset erases `/data`. To keep a copy on
+your computer (keep it private; it contains your Wi-Fi passwords):
+
+```bash
+ssh root@<ux-ip> 'cd /data/travel && tar czf - config.json usage.json speedtests.json backup' > travel-settings.tar.gz
+```
+
+To restore it after reinstalling:
+
+```bash
+ssh root@<ux-ip> 'cd /data/travel && tar xzf - && systemctl restart travel-agent' < travel-settings.tar.gz
+```
 
 ### Remove the travel router
 
@@ -168,7 +208,7 @@ UniFi OS only watches its Ethernet WAN port. While the router is on Wi-Fi, its
 Internet panel shows 0% uptime, a broken line between ISP and Express and
 "Internet Disconnected", and it may send "Primary Internet service down"
 alerts. This is cosmetic: devices on the router have internet as normal, and so
-does UniFi itself (remote access, the UniFi app). The Travel panel and
+does UniFi itself (remote access, the UniFi app, firmware updates). The Travel panel and
 the front screen show the real state.
 
 <img src="docs/unifi-internet-down.jpg" alt="UniFi's Internet panel showing 0% uptime and Internet Disconnected while the Wi-Fi uplink is working" width="320">
@@ -187,8 +227,16 @@ some older devices don't use.
 hotel login). The driver accepts the address but then hears no scan replies,
 so the option is hidden.
 
-**Only tested on UEX 4.0.26.** Other firmware may change the services this
-relies on; after any update, run the install command again.
+**UniFi updates itself over your uplink.** With automatic updates on, UniFi
+downloads firmware (about 940 MB for 4.0.27) over whatever uplink is in use,
+a phone hotspot included, and reboots on its own, dropping the internet for a
+few minutes. Consider turning automatic updates off while travelling (in the
+UniFi OS settings, under Updates) and updating when it suits you.
+
+**Only tested on UEX 4.0.26 and 4.0.27.** Other firmware may change the services
+this relies on. Self-repair puts back what an update removes, as long as the
+agent's own service survives; if it doesn't, see
+[Staying installed](#staying-installed).
 
 ### How it works
 
@@ -201,7 +249,7 @@ relies on; after any update, run the install command again.
 | `www/shield.js` | Telemetry blocker; loaded first in `<head>`. |
 | `lcd/screen.py` | Draws the front-screen picture in plain Python (the UX has no Pillow): a small TrueType reader and anti-aliased rasterizer using the Lato fonts that ship with UniFi's web apps. The agent shows it through UniFi's own screen program, `udr-ui`, using its built-in `test.image` command. |
 | `zram/install.sh`, `zram/zram-swap.sh` | The speed-up (path 1); the travel install runs it too. |
-| `install.sh` | Installs the travel add-ons (systemd unit, nginx hook, privacy changes) and runs the speed-up installer; safe to run again after a firmware update. |
+| `install.sh` | Installs the travel add-ons (systemd unit, nginx hook, privacy changes) and runs the speed-up installer; safe to run again. `install.sh repair` rewrites only what differs and doesn't restart the agent; the agent runs it when its check finds something overwritten. |
 
 The Wi-Fi uplink is firewalled like a WAN: nothing from it can reach the
 router or the LAN except replies. The API answers only logged-in UniFi OS

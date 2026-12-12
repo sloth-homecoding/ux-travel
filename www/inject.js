@@ -28,6 +28,7 @@
   var csrf = "";
   var state = null, scanResults = null, pick = null, busy = "", err = "";
   var panel = null, mode = "", pollTimer = null, fab = null, nav = null, lastPath = "", diagSent = {};
+  var agentDown = false;   // logged in, but nginx can't reach the agent (502–504)
 
   function req(method, path, body) {
     var h = { "Accept": "application/json" };
@@ -39,7 +40,7 @@
     }).then(function (r) {
       var t = r.headers.get("x-csrf-token"); if (t) csrf = t;
       return r.json().catch(function () { return {}; }).then(function (j) {
-        if (!r.ok) throw new Error(j.error || ("HTTP " + r.status));
+        if (!r.ok) { var e = new Error(j.error || ("HTTP " + r.status)); e.status = r.status; throw e; }
         return j;
       });
     });
@@ -120,7 +121,8 @@
   function badge(text, cls) { return el("span", { class: "badge " + (cls || ""), text: text }); }
   function bars(dbm) { var n = dbm >= -55 ? 4 : dbm >= -65 ? 3 : dbm >= -75 ? 2 : 1; return "▂▄▆█".slice(0, n) + "▁▁▁▁".slice(n); }
   function band(freq) { freq = +freq; if (!freq) return ""; var ch = freq < 3000 ? (freq - 2407) / 5 : (freq - 5000) / 5; return (freq < 3000 ? "2.4 GHz" : "5 GHz") + " · ch " + ch; }
-  function dotClass() { return !state ? "" : state.uplink.internet === "captive" && state.active_wan === "wifi" ? "captive" : state.active_wan; }
+  function isDown(e) { return e && e.status >= 502 && e.status <= 504; }
+  function dotClass() { return agentDown ? "none" : !state ? "" : state.uplink.internet === "captive" && state.active_wan === "wifi" ? "captive" : state.active_wan; }
 
   /* ---------- actions ---------- */
   function act(label, method, path, body) {
@@ -148,10 +150,14 @@
   var fastTimer = null;
   function refresh() {
     return req("GET", "status").then(function (j) {
+      var was = agentDown; agentDown = false; if (was && panel) render();
       state = j; updateIndicators(); if (panel && !editing()) render();
       // poll every second while a speed test is running so the numbers move
       if (panel && ((j.speed && j.speed.running) || j.radio_trial) && !fastTimer) fastTimer = later(function () { fastTimer = null; refresh(); }, 1000);
-    }).catch(safe(function (e) { if (panel) { err = e.message; render(); } }));
+    }).catch(safe(function (e) {
+      agentDown = isDown(e); updateIndicators();
+      if (panel) { err = agentDown ? "" : e.message; render(); }
+    }));
   }
 
   /* ---------- the page / drawer ---------- */
@@ -186,6 +192,15 @@
       mode === "drawer" ? el("button", { class: "x", title: "Close", on: { click: closePanel } }, ["×"]) : null]));
     panel.appendChild(body);
     if (err) cols.appendChild(el("div", { class: "err", text: err }));
+    if (agentDown) {
+      cols.appendChild(el("div", { class: "card" }, [
+        el("h4", { text: "Travel agent isn’t running" }),
+        el("p", { text: "The Wi-Fi uplink, encrypted DNS and this panel need it. A firmware update or a reset may have removed its service. Your settings are kept in /data/travel." }),
+        el("p", { text: "To restore it, run this from a computer on this network (it doesn’t need the internet):" }),
+        el("pre", { text: "ssh root@" + location.hostname + " sh /data/travel/install.sh" })
+      ]));
+      return;
+    }
     if (!state) { cols.appendChild(el("div", { class: "muted", text: "Loading…" })); return; }
 
     var u = state.uplink, eth = state.ethernet;
@@ -693,14 +708,20 @@
   function boot() {
     if (!document.getElementById("tr-style")) document.head.appendChild(el("style", { id: "tr-style", text: css }));
     // Only show anything once the API answers, i.e. after login.
-    req("GET", "status").then(function (j) {
-      state = j;
-      new MutationObserver(safe(schedule)).observe(document.body, { childList: true, subtree: true });
-      on(window, "resize", schedule);
-      every(schedule, 1000);
-      every(function () { if (!panel) refresh(); }, 15000);
-      check();
-    }).catch(function () { later(boot, 5000); });
+    req("GET", "status").then(function (j) { state = j; start(); }).catch(function (e) {
+      // Logged in but the agent isn't answering: still show the button (red),
+      // so the panel can say how to bring it back.
+      if (isDown(e)) { agentDown = true; start(); } else later(boot, 5000);
+    });
+  }
+  var started = false;
+  function start() {
+    if (started) return; started = true;
+    new MutationObserver(safe(schedule)).observe(document.body, { childList: true, subtree: true });
+    on(window, "resize", schedule);
+    every(schedule, 1000);
+    every(function () { if (!panel) refresh(); }, 15000);
+    check();
   }
   if (document.body) boot(); else on(document, "DOMContentLoaded", boot);
 

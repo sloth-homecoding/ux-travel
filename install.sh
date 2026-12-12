@@ -1,14 +1,26 @@
 #!/bin/sh
-# (Re)install the travel add-ons on a UniFi Express. Everything lives in /data,
-# which survives firmware updates; this puts the systemd units back afterwards.
-#   sh /data/travel/install.sh
+# (Re)install the travel add-ons on a UniFi Express. Everything lives in /data;
+# this puts back the parts that live elsewhere (systemd units, nginx hook,
+# privacy and memory settings) after a firmware update or anything else
+# overwrites them.
+#   sh /data/travel/install.sh          install, and (re)start the agent
+#   sh /data/travel/install.sh repair   put back whatever is missing, without
+#                                       restarting a running agent (the agent
+#                                       runs this itself when it finds drift)
 # Copy this repository to /data/travel on the UX first (see README.md).
 set -e
 T=/data/travel
+MODE=${1:-install}
+
+# put FILE: write stdin to FILE only if the content differs
+put() {
+  cat > "$1.travel-new"
+  if cmp -s "$1.travel-new" "$1"; then rm -f "$1.travel-new"; else mv "$1.travel-new" "$1"; fi
+}
 chmod 755 $T/agent.py $T/udhcpc.sh $T/install.sh $T/zram/install.sh $T/zram/zram-swap.sh
 [ -f $T/config.json ] && chmod 600 $T/config.json
 
-cat > /etc/systemd/system/travel-agent.service <<EOF
+put /etc/systemd/system/travel-agent.service <<EOF
 [Unit]
 Description=Travel router agent (Wi-Fi client uplink + GUI API)
 After=network-online.target udapi-server.service hostapd@wifi0ap0.service hostapd@wifi1ap1.service
@@ -43,11 +55,19 @@ rm -f /var/run/cpuload
 rm -f /etc/sysctl.d/99_zz_travel.conf      # older versions kept swappiness here
 sh $T/zram/install.sh
 
-mkdir -p /data/unifi-core/config/http/colocated/travel
-cp $T/nginx/shared-runnable-travel.conf /data/unifi-core/config/http/colocated/travel/
+HOOK=/data/unifi-core/config/http/colocated/travel/shared-runnable-travel.conf
+mkdir -p ${HOOK%/*}
+NGINX=no
+cmp -s $T/nginx/shared-runnable-travel.conf $HOOK || { cp $T/nginx/shared-runnable-travel.conf $HOOK; NGINX=yes; }
 
 systemctl daemon-reload
-systemctl enable --now travel-agent.service
-systemctl restart travel-agent.service
-nginx -t 2>/dev/null && systemctl reload nginx
-echo "travel add-ons installed"
+if [ "$MODE" = repair ]; then
+  systemctl enable travel-agent.service 2>/dev/null
+  systemctl is-active -q travel-agent.service || systemctl start travel-agent.service
+else
+  systemctl enable --now travel-agent.service
+  systemctl restart travel-agent.service
+  NGINX=yes
+fi
+[ $NGINX = yes ] && nginx -t 2>/dev/null && systemctl reload nginx
+echo "travel add-ons $( [ "$MODE" = repair ] && echo repaired || echo installed)"

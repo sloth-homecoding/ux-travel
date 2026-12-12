@@ -3,6 +3,8 @@
 SIZE=${ZRAM_SIZE:-512M}
 case "$1" in
   start)
+    # Also set at every boot, in case an update removed the sysctl.d file.
+    sysctl -q -w vm.swappiness=60
     grep -q "^/dev/zram0 " /proc/swaps && exit 0
     echo 1 > /sys/block/zram0/reset 2>/dev/null
     echo lz4 > /sys/block/zram0/comp_algorithm

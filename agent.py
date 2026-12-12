@@ -953,6 +953,85 @@ def ensure_nginx():
 
 
 
+# ---------------------------------------------------------------- self-repair
+# Firmware updates and UniFi's own provisioning can overwrite what install.sh
+# set up outside /data (4.0.27 deleted our sysctl.d file, for one). Check it
+# with plain file reads every 5 minutes; on drift, run install.sh in repair
+# mode, which rewrites only what differs and never restarts the agent.
+UNITS = "/etc/systemd/system"
+ZRAM_DIR = "/data/zram"
+
+
+def _read(path):
+    try:
+        with open(path) as f:
+            return f.read()
+    except OSError:
+        return None
+
+
+def _masked(name):
+    try:
+        return os.readlink("%s/%s.service" % (UNITS, name)) == "/dev/null"
+    except OSError:
+        return False
+
+
+def install_drift():
+    """What install.sh set up that isn't in place any more (names for the log)."""
+    d = []
+    unit = _read(UNITS + "/travel-agent.service") or ""
+    if "ExecStart=/usr/bin/python3 -u %s/agent.py" % BASE not in unit:
+        d.append("agent service")
+    elif not os.path.exists(UNITS + "/multi-user.target.wants/travel-agent.service"):
+        d.append("agent autostart")
+    if not _masked("analytic-report-monitor"):
+        d.append("daily report off")
+    cron = _read("/etc/cron.d/ubnt-report") or ""
+    if any("ubnt_report_upload" in ln and not ln.lstrip().startswith("#") for ln in cron.splitlines()):
+        d.append("report upload off")
+    if os.path.exists("/var/run/cpuload"):
+        d.append("stale CPU figure")
+    # The speed-up, unless it was removed on purpose (zram/install.sh uninstall)
+    if os.path.isdir(ZRAM_DIR) and not os.path.exists(ZRAM_DIR + "/.removed"):
+        if not os.path.exists(UNITS + "/sysinit.target.wants/zram-swap.service"):
+            d.append("zram service")
+        if "\n/dev/zram0 " not in "\n" + (_read("/proc/swaps") or ""):
+            d.append("zram swap")
+        if (_read("/etc/sysctl.d/99_zz_zram.conf") or "").strip() != "vm.swappiness=60" \
+                or (_read("/proc/sys/vm/swappiness") or "").strip() != "60":
+            d.append("swappiness")
+        if not _masked("networkd-dispatcher"):
+            d.append("networkd-dispatcher off")
+    return d
+
+
+def _repair(drift):
+    rc, out = run(["sh", BASE + "/install.sh", "repair"], timeout=180)
+    last = (out.strip().splitlines() or [""])[-1]
+    left = install_drift()
+    if rc == 0 and not left:
+        log("self-repair: put back %s" % ", ".join(drift))
+    else:
+        log("self-repair failed (%s): %s" % (", ".join(left or drift), last[:160]))
+    STATE["repair"] = {"at": time.time(), "fixed": drift, "left": left}
+    STATE["repairing"] = False
+
+
+def ensure_installed():
+    if STATE.get("repairing") or not due("install_check", 300):
+        return
+    drift = install_drift()
+    if not drift:
+        return
+    # The same drift right after a repair attempt: try again only every 30 min
+    last = STATE.get("repair") or {}
+    if last.get("left") == drift and time.time() - last.get("at", 0) < 1800:
+        return
+    STATE["repairing"] = True
+    threading.Thread(target=_repair, args=(drift,), daemon=True).start()
+
+
 # ---------------------------------------------------------------- encrypted DNS
 # Our own dnscrypt-proxy (it ships with the firmware) on 127.0.2.2, speaking
 # DNS-over-HTTPS to a fixed server address, so no plain-text bootstrap lookup
@@ -1455,6 +1534,7 @@ def auto_band(cfg):
 # ---------------------------------------------------------------- loop
 def tick():
     ensure_nginx()
+    ensure_installed()
     cfg = load_cfg()
     lease = tick_uplink(cfg)
     wifi_ip = lease.get("ip", "")

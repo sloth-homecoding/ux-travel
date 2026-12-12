@@ -17,6 +17,7 @@ if [ "$1" = "uninstall" ]; then
   systemctl daemon-reload
   sysctl -q --system                    # back to UniFi's own vm.swappiness
   systemctl unmask networkd-dispatcher.service 2>/dev/null || true
+  touch $Z/.removed                     # tells the travel agent not to put it back
   echo "zram speed-up removed (files stay in $Z; rm -rf $Z to delete them)"
   exit 0
 fi
@@ -28,6 +29,7 @@ if [ "$HERE" != "$Z" ]; then
   cp "$HERE/zram-swap.sh" "$HERE/install.sh" $Z/
 fi
 chmod 755 $Z/zram-swap.sh $Z/install.sh
+rm -f $Z/.removed
 
 cat > /etc/systemd/system/zram-swap.service <<EOF
 [Unit]
