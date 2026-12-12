@@ -67,7 +67,9 @@ STATE = {
     "garp": 0.0, "usage": None, "usage_ctr": None, "usage_saved": 0.0, "usage_dirty": False,
     "auto": {"phase": "idle", "t": 0.0, "last": 0.0, "enable_at": 0.0},
     "lcd": None,                  # None: check the front screen now; False: handed back to UniFi
-    "lcd_shown": None,            # what the front screen shows now (lcd_content)
+    "lcd_shown": None,            # what the front screen shows now (lcd_content, speed left out)
+    "lcd_live": None, "lcd_fb": None,     # the last speed drawn, and the panel's pixels after it
+    "rate": [],                   # (device, time, rx+tx bytes) samples for the uplink speed
     "probe": None, "probe_busy": False,   # last scan of the other band (probe_band)
     "offline_since": 0.0, "band_cooldown": {},
 }
@@ -745,6 +747,7 @@ NGINX_DST = NGINX_DIR + "/shared-runnable-travel.conf"
 
 LCD_SOCK = "/tmp/ui_uds_server"          # udr-ui, UniFi's front-screen program
 LCD_BACKLIGHT = "/sys/class/backlight/backlight/brightness"
+LCD_FB = "/dev/fb0"                      # the panel itself: 160x80, RGB565
 HOSTAPD_CTRL = "/run/hostapd"
 
 
@@ -775,7 +778,7 @@ def lcd_release():
         run(["systemctl", "restart", "udr-ui"])
     for old in glob.glob(RUN + "/lcd-*.png"):
         os.unlink(old)
-    STATE["lcd"], STATE["lcd_shown"] = False, None
+    STATE["lcd"], STATE["lcd_shown"], STATE["lcd_fb"] = False, None, None
 
 
 def unescape_ssid(s):
@@ -828,21 +831,54 @@ def local_wifi():
     return names, devices
 
 
+def uplink_rate(dev):
+    """Bits per second through dev, download and upload together, over the
+    last 6 s or so (from the kernel's byte counters, sampled every tick)."""
+    try:
+        total = 0
+        for d in ("rx", "tx"):
+            with open("/sys/class/net/%s/statistics/%s_bytes" % (dev, d)) as f:
+                total += int(f.read())
+    except (OSError, ValueError):
+        STATE["rate"] = []
+        return None
+    now, s = time.monotonic(), STATE["rate"]
+    if s and (s[-1][0] != dev or total < s[-1][2]):    # other uplink, or counters reset
+        del s[:]
+    s.append((dev, now, total))
+    while len(s) > 2 and now - s[1][1] >= 6:
+        s.pop(0)
+    dt = now - s[0][1]
+    return (total - s[0][2]) * 8 / dt if dt >= 2 else None
+
+
+def fmt_rate(bps):
+    if bps < 1e6:
+        return "%d kbps" % round(bps / 1e3)
+    m = bps / 1e6
+    return "%.1f Mbps" % m if m < 9.95 else "%d Mbps" % round(m)
+
+
 def lcd_content(cfg):
     """What the front screen says: the uplink carrying the internet right now
-    (the Wi-Fi network's name, or Ethernet) and the network we broadcast."""
+    (the Wi-Fi network's name, or Ethernet) with its current speed, and the
+    network we broadcast. The speed is marked live: lcd_fb draws it."""
     primary = STATE["primary"]
+    dev = {"wifi": IFACE, "ethernet": "eth1"}.get(primary)
+    rate = uplink_rate(dev) if dev else None
+    online = {"badge": fmt_rate(rate) if rate is not None else "Online", "color": "green", "live": True}
     if primary == "wifi":
-        up = {"label": "Uplink", "text": unescape_ssid(STATE.get("ssid", "")) or "Wi-Fi"}
-        up.update({"online": {"badge": "Online", "color": "green"},
+        up = {"label": "UPL", "text": unescape_ssid(STATE.get("ssid", "")) or "Wi-Fi"}
+        up.update({"online": online,
                    "captive": {"badge": "Login needed", "color": "amber"},
                    "offline": {"badge": "No internet", "color": "red"}}.get(
             STATE["internet"], {"badge": "Checking", "color": "amber"}))
     elif primary == "ethernet":
-        up = {"label": "Uplink", "text": "Ethernet", "badge": "Online", "color": "green"}
+        up = dict(online, label="UPL", text="Ethernet")
     else:
+        STATE["rate"] = []
         searching = cfg["enabled"] and cfg["networks"]
-        up = {"label": "Uplink", "text": "Searching…" if searching else "Not connected", "dim": True,
+        up = {"label": "UPL", "text": "Searching…" if searching else "Not connected", "dim": True,
               "badge": "Offline", "color": "red"}
     aps, devices = local_wifi()
     if aps:
@@ -852,6 +888,46 @@ def lcd_content(cfg):
     else:
         ap = {"label": "Wi-Fi", "text": "Off", "dim": True}
     return [up, ap]
+
+
+def lcd_static(content):
+    """content without the live speed: what needs a new picture through udr-ui."""
+    return [dict(s, badge="") if s.get("live") else s for s in content]
+
+
+def lcd_module():
+    if BASE + "/lcd" not in sys.path:
+        sys.path.insert(0, BASE + "/lcd")
+    return importlib.import_module("screen")
+
+
+def lcd_fb_read():
+    try:
+        with open(LCD_FB, "rb") as f:
+            return f.read(160 * 80 * 2)
+    except OSError:
+        return None
+
+
+def lcd_fb(content):
+    """Draw a new uplink speed straight onto the panel. Through udr-ui each
+    picture would add to /var/log/ui.log, on a flash partition that is never
+    rotated, every few seconds. Only over our own picture: if the panel holds
+    anything but what we drew last, udr-ui has drawn since (one of its own
+    screens, or our picture again), so ask it what it shows, once a minute
+    at most, and draw only if that is still our picture."""
+    try:
+        frame = lcd_module().rgb565(content)
+        with open(LCD_FB, "r+b") as f:
+            if f.read(len(frame)) != STATE["lcd_fb"]:
+                if not due("lcd_fb_check", 60) or lcd_screen()[0] != "test.image":
+                    return
+            f.seek(0)
+            f.write(frame)
+        STATE["lcd_fb"], STATE["lcd_live"] = frame, content
+    except Exception as e:                      # never let the screen stop the agent
+        if due("lcd_err", 3600):
+            log("front screen: %s" % e)
 
 
 def lcd_draw(content):
@@ -864,10 +940,7 @@ def lcd_draw(content):
     key = hashlib.sha1(json.dumps([content, layout], sort_keys=True).encode()).hexdigest()[:10]
     path = "%s/lcd-%s.png" % (RUN, key)
     if not os.path.exists(path):
-        if BASE + "/lcd" not in sys.path:
-            sys.path.insert(0, BASE + "/lcd")
-        screen = importlib.import_module("screen")
-        screen.render(content, path)
+        lcd_module().render(content, path)
         for old in glob.glob(RUN + "/lcd-*.png"):
             if old != path:
                 os.unlink(old)
@@ -883,9 +956,10 @@ def ensure_lcd(cfg):
     locate, updates, errors). Our picture only goes up over that blank screen,
     and over UniFi's "No Internet" screen while the Wi-Fi uplink is online
     (UniFi doesn't know about it). A new picture is sent as soon as the names
-    or the status change. Otherwise udr-ui is only asked while the screen is
-    dark (once a minute) or every 10 minutes for night mode (22:00-08:00 by
-    default), because it logs every request to the flash."""
+    or the status change; a new speed goes straight to the panel (lcd_fb).
+    Otherwise udr-ui is only asked while the screen is dark (once a minute)
+    or every 10 minutes for night mode (22:00-08:00 by default), because it
+    logs every request to the flash."""
     if cfg.get("lcd", "status") == "off":
         if STATE["lcd"] is not False:
             lcd_release()
@@ -896,7 +970,11 @@ def ensure_lcd(cfg):
     except OSError:
         return
     content = lcd_content(cfg)
-    changed = STATE.get("lcd_shown") is not None and content != STATE.get("lcd_shown")
+    static = lcd_static(content)
+    changed = STATE.get("lcd_shown") is not None and static != STATE.get("lcd_shown")
+    if STATE["lcd"] and not changed and lit and STATE.get("lcd_shown") is not None \
+            and content != STATE.get("lcd_live") and due("lcd_speed", 6):
+        lcd_fb(content)                         # a new speed, every 6 s at most
     if STATE["lcd"] and not changed and not (due("lcd_night", 600) if lit else due("lcd", 60)):
         return
     screen, night = lcd_screen()
@@ -912,10 +990,10 @@ def ensure_lcd(cfg):
             lcd_cmd("test.backlight", "0")
         STATE["lcd_shown"] = None
         return
-    if screen != "test.image" or content != STATE.get("lcd_shown"):
+    if screen != "test.image" or static != STATE.get("lcd_shown"):
         try:
             lcd_cmd("test.image", lcd_draw(content))
-            STATE["lcd_shown"] = content
+            STATE.update(lcd_shown=static, lcd_live=content, lcd_fb=lcd_fb_read())
         except Exception as e:                  # a missing font must never stop the agent
             if due("lcd_err", 3600):
                 log("front screen: %s" % e)

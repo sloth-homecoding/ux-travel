@@ -103,16 +103,20 @@ UniFi OS web interface to control it. Includes everything in path 1.
 - Connection quality for the last hour: signal, gateway latency, packet loss.
 
 **Front screen**
-- The UX's little screen (160×80) shows the uplink in use (the Wi-Fi
-  network's name, or Ethernet) with its status (online, login needed, no
-  internet…), and the router's own Wi-Fi network with the number of connected
-  devices, whenever UniFi has nothing to report.
+- The UX's little screen (160×80) shows the uplink in use ("UPL": the Wi-Fi
+  network's name, or Ethernet) with its live speed (download and upload
+  together, from the router's own counters, updated every few seconds) or its
+  status (login needed, no internet…), and the router's own Wi-Fi network with
+  the number of connected devices, whenever UniFi has nothing to report.
+- The speed is drawn straight onto the screen. Sending each update through
+  UniFi's screen program would add lines to its log every few seconds, on a
+  flash partition that is never cleaned up.
 - UniFi's own messages (setup, locate, updates, errors) still take over, its
   night mode still turns the screen off (22:00–08:00), and its "No Internet"
   screen is skipped while the Wi-Fi uplink is online. Can be switched back to
   UniFi's default in the panel.
 
-<img src="docs/screen.png" alt="The front screen: the uplink, and the router's Wi-Fi with its device count" width="320">
+<img src="docs/screen.png" alt="The front screen: the uplink with its live speed, and the router's Wi-Fi with its device count" width="320">
 
 **Privacy**
 - Encrypted DNS (DNS-over-HTTPS to Cloudflare or Quad9) for every device,

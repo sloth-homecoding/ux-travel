@@ -348,35 +348,98 @@ def clean(s):
     return "".join(c if c.isprintable() else "?" for c in s).strip()
 
 
+def _label(cv, s, base):
+    """The small caps line: "LABEL", or "LABEL  • STATUS" centred as one line."""
+    cx = W / 2
+    label = s["label"].upper()
+    lw = width(label, font("Bold"), 9, 0.8)
+    if s.get("badge"):
+        bold = font("Bold")
+        col = COLORS.get(s.get("color"), COLORS["grey"])
+        badge = s["badge"].upper()
+        bw = width(badge, bold, 9, 0.6)
+        x = cx - (lw + 13 + bw) / 2
+        cv.text(x, base, label, bold, 9, LABEL, track=0.8)
+        cv.dot(x + lw + 6.5, base - 3.2, 2.2, col)
+        cv.text(x + lw + 13, base, badge, bold, 9, col, track=0.6)
+    else:
+        cv.text(cx - lw / 2, base, label, font("Bold"), 9, LABEL, track=0.8)
+
+
+_BASE = {}
+STRIP = 23                                      # rows 0-22 hold the top label line (baseline 17)
+
+
+def _base(sections):
+    """Everything but the top label line, drawn once per layout and kept (the
+    router has no Pillow: a whole picture takes most of a second there)."""
+    key = repr([{k: v for k, v in s.items() if i or k in ("text", "dim")} for i, s in enumerate(sections)])
+    hit = _BASE.get("key") == key
+    if not hit:
+        bold, regular = font("Bold"), font("Regular")
+        base = Canvas(BG)
+        cx = W / 2
+        for i, s in enumerate(sections):
+            label_base, text_base = (17, 35) if i == 0 else (51, 69)
+            if i:
+                base.rect(int(cx - 24), 42, int(cx + 24), 43, RULE)
+                _label(base, s, label_base)
+            f = regular if s.get("dim") else bold
+            txt, size = fit(clean(s["text"]) or "—", f, text_base)
+            base.text(cx - width(txt, f, size) / 2, text_base, txt, f, size, DIM if s.get("dim") else TEXT)
+        _BASE.clear()
+        _BASE.update(key=key, canvas=base, strips={})
+    return _BASE
+
+
+def compose(sections):
+    """The picture as a Canvas: the kept base with the top label line on it."""
+    sections = sections[:2]
+    base = _base(sections)["canvas"]
+    cv = Canvas.__new__(Canvas)
+    cv.px = [[p[:] for p in row] for row in base.px[:STRIP]] + base.px[STRIP:]
+    if sections:
+        _label(cv, sections[0], 17)             # stays above row STRIP; the rest is shared
+    global LAST
+    LAST = cv
+    return cv
+
+
+def _565(rows):
+    out = bytearray(len(rows) * W * 2)
+    i = 0
+    for row in rows:
+        for r, g, b in row:
+            r, g, b = (max(0, min(255, int(v + 0.5))) for v in (r, g, b))
+            v = (r >> 3) << 11 | (g >> 2) << 5 | b >> 3
+            out[i] = v & 0xFF
+            out[i + 1] = v >> 8
+            i += 2
+    return bytes(out)
+
+
+def rgb565(sections):
+    """The picture in the panel's own pixel format (/dev/fb0: 16-bit
+    little-endian RGB565, 160x80, rows back to back). Only the top strip is
+    drawn per call, and strips already drawn (the same speed again) are kept."""
+    sections = sections[:2]
+    base = _base(sections)
+    if "rest" not in base:
+        base["rest"] = _565(base["canvas"].px[STRIP:])
+    key = repr(sections[0]) if sections else ""
+    strip = base["strips"].get(key)
+    if strip is None:
+        if len(base["strips"]) > 200:
+            base["strips"].clear()
+        strip = base["strips"][key] = _565(compose(sections).px[:STRIP])
+    return strip + base["rest"]
+
+
 def render(sections, path=None):
     """sections: two dicts with label, text, dim (grey text), and optionally
     badge (short status word) and color (a COLORS key). Returns PNG bytes.
     Everything is centred and kept inside the oval window (see OVAL_A/B)."""
-    bold, regular = font("Bold"), font("Regular")
-    cv = Canvas(BG)
-    cx = W / 2
-    for i, s in enumerate(sections[:2]):
-        label_base, text_base = (17, 35) if i == 0 else (51, 69)
-        if i:
-            cv.rect(int(cx - 24), 42, int(cx + 24), 43, RULE)
-        label = s["label"].upper()
-        lw = width(label, bold, 9, 0.8)
-        if s.get("badge"):                      # "LABEL  • STATUS", centred as one line
-            col = COLORS.get(s.get("color"), COLORS["grey"])
-            badge = s["badge"].upper()
-            bw = width(badge, bold, 9, 0.6)
-            x = cx - (lw + 13 + bw) / 2
-            cv.text(x, label_base, label, bold, 9, LABEL, track=0.8)
-            cv.dot(x + lw + 6.5, label_base - 3.2, 2.2, col)
-            cv.text(x + lw + 13, label_base, badge, bold, 9, col, track=0.6)
-        else:
-            cv.text(cx - lw / 2, label_base, label, bold, 9, LABEL, track=0.8)
-        f = regular if s.get("dim") else bold
-        txt, size = fit(clean(s["text"]) or "—", f, text_base)
-        cv.text(cx - width(txt, f, size) / 2, text_base, txt, f, size, DIM if s.get("dim") else TEXT)
-    global LAST
-    LAST = cv
-    data = cv.png()
+    data = compose(sections).png()
     if path:
         tmp = path + ".tmp"
         with open(tmp, "wb") as f:
@@ -391,7 +454,7 @@ if __name__ == "__main__":
     if len(sys.argv) > 2:
         FONT_DIRS = (sys.argv[2],) + FONT_DIRS
     data = render([
-        {"label": "Uplink", "text": "Hotel-Guest-5G", "badge": "Online", "color": "green"},
+        {"label": "UPL", "text": "Hotel-Guest-5G", "badge": "24 Mbps", "color": "green"},
         {"label": "Wi-Fi", "text": "travel", "badge": "3 devices", "color": "blue"},
     ], out)
     if len(sys.argv) > 3:                       # nearest-neighbour enlargement for a preview
