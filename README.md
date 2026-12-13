@@ -11,17 +11,23 @@
 > that follow from using it. Keep a UniFi backup, know how to factory reset
 > your UX, and try it at home before you rely on it on a trip.
 
-Add-ons for the **UniFi Express (UX)**. There are two ways to use this
-repository:
+Add-ons for the **UniFi Express (UX)**, to give an old one a second life.
+
+Ubiquiti has stopped the UX at UniFi Network 9.0: it still gets security fixes,
+but new versions of Network need the UniFi Express 7. If yours was replaced
+because UniFi OS and the Network app had grown too slow on its 1 GB of memory,
+and now sits in a drawer, this project makes it faster again and can turn it
+into a travel router for hotels, cafés and holiday rentals.
+
+There are two ways to use this repository:
 
 | | What you get | Install |
 | --- | --- | --- |
 | **1. Speed-up only** | A faster UniFi OS and Network app on the UX's 1 GB of RAM: compressed RAM swap (zram) and memory tuning. Nothing else changes. | [Path 1](#path-1-speed-up-only) |
 | **2. Travel router** | Everything in path 1, plus: the UX joins hotel, café or hotspot Wi-Fi as its internet uplink, with a **Travel** panel in the UniFi OS web interface. | [Path 2](#path-2-travel-router) |
 
-Ubiquiti also sells its own travel router; see
-[UniFi Express vs UniFi Travel Router](#unifi-express-vs-unifi-travel-router)
-for how the two compare.
+For how a UX set up this way compares with Ubiquiti's own travel router, see
+[UniFi Express vs UniFi Travel Router](#unifi-express-vs-unifi-travel-router).
 
 Tested on UniFi Express firmware UEX 4.0.26 and 4.0.27 (UniFi OS 4.0.204,
 Network 9.0.122).
@@ -274,13 +280,12 @@ users and needs a custom header on every change (no cross-site requests).
 
 ## UniFi Express vs UniFi Travel Router
 
-Ubiquiti's own UniFi Travel Router (UTR) is built for this job. A UX running
-this project is a bigger, stronger radio that does more, but it is unofficial
-and less portable.
+Ubiquiti's UniFi Travel Router (UTR) is built for this job. This project is
+for a UX you already have: as a travel router it's a bigger, stronger radio
+that does more, but it is unofficial and less portable.
 
 | | UniFi Express (UX) | UniFi Travel Router (UTR) |
 | --- | --- | --- |
-| Price (Ubiquiti US store, Dec 2026) | Sold out | $79; $99 for the Long-Range model |
 | Processor | Qualcomm IPQ5018: 2 × Cortex-A53 at 1 GHz | Qualcomm IPQ4018: 4 × Cortex-A7 at 717 MHz ¹ |
 | Memory | 1 GB | 256 MB ¹ |
 | Wi-Fi | Wi-Fi 6, 2×2, up to 2.4 Gbps (5 GHz, 160 MHz) and 573.5 Mbps (2.4 GHz) | Wi-Fi 5, 2×2, up to 866.7 Mbps (5 GHz, 80 MHz) and 300 Mbps (2.4 GHz) |
@@ -290,7 +295,7 @@ and less portable.
 | Power | USB-C, 5 V / 3 A, 10 W max, adapter included | USB-C, 5 V / 2 A, 5 W max, no adapter |
 | Size and weight | 98 × 98 × 30 mm, 302 g | 96 × 65 × 12.5 mm, 89 g |
 | Status screen | 0.96" | 1.14" |
-| Software | Full UniFi OS and UniFi Network (stays on Network 9.0) | Ubiquiti's travel router firmware, managed in the UniFi app |
+| Software | Full UniFi OS and UniFi Network, stopped at Network 9.0 | Ubiquiti's travel router firmware, managed in the UniFi app |
 
 ¹ Not published by Ubiquiti; from
 [TechInfoDepot](https://techinfodepot.shoutwiki.com/wiki/Ubiquiti_Networks_UniFi_Travel_Router).
@@ -327,9 +332,10 @@ reports an IPQ5018. Everything else is from Ubiquiti's tech specs for the
   Network. With this project it adds the Travel panel's tools: a speed test
   from the router, connection quality and traffic graphs, data usage limits,
   encrypted DNS and automatic network switching.
-- **Software future.** Ubiquiti says the UX stays on UniFi Network 9.0, with
-  security updates and selected features; Network 9.1 and later need the
-  UniFi Express 7.
+- **Software.** The UX is at a dead end: Ubiquiti keeps it on UniFi Network
+  9.0 with security fixes, and Network 9.1 and later need the UniFi Express 7.
+  That matters less for a travel router, which mostly needs to keep working
+  as it is.
 
 ## License
 
