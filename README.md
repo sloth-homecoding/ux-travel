@@ -1,5 +1,16 @@
 # ux-travel
 
+> [!WARNING]
+> **Use at your own risk.** This is an unofficial project, not made, endorsed
+> or supported by Ubiquiti. It runs as root and changes parts of UniFi OS that
+> Ubiquiti doesn't expect anyone to change. A bug or a firmware update could
+> leave the UX misbehaving or without internet, possibly while you are
+> travelling, and recovering may take a factory reset, which erases your UniFi
+> setup. It comes with no warranty of any kind (see [License](#license)), and
+> the authors are not responsible for any damage, data loss, downtime or costs
+> that follow from using it. Keep a UniFi backup, know how to factory reset
+> your UX, and try it at home before you rely on it on a trip.
+
 Add-ons for the **UniFi Express (UX)**. There are two ways to use this
 repository:
 
@@ -7,9 +18,6 @@ repository:
 | --- | --- | --- |
 | **1. Speed-up only** | A faster UniFi OS and Network app on the UX's 1 GB of RAM: compressed RAM swap (zram) and memory tuning. Nothing else changes. | [Path 1](#path-1-speed-up-only) |
 | **2. Travel router** | Everything in path 1, plus: the UX joins hotel, café or hotspot Wi-Fi as its internet uplink, with a **Travel** panel in the UniFi OS web interface. | [Path 2](#path-2-travel-router) |
-
-Unofficial and not supported by Ubiquiti. Both run as root next to UniFi's own
-services; use at your own risk.
 
 Tested on UniFi Express firmware UEX 4.0.26 and 4.0.27 (UniFi OS 4.0.204,
 Network 9.0.122).
@@ -265,3 +273,6 @@ users and needs a custom header on every change (no cross-site requests).
 GNU General Public License v3.0; see [LICENSE](LICENSE). You may use, change
 and share this code; if you share a changed version, it must be under the GPL
 too, with its source.
+
+It is provided "as is", without warranty of any kind, to the extent the law
+allows (sections 15 and 16 of the license). You use it at your own risk.
