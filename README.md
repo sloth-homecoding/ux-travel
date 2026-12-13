@@ -290,9 +290,9 @@ that does more, but it is unofficial and less portable.
 | Memory | 1 GB | 256 MB ¹ |
 | Wi-Fi | Wi-Fi 6, 2×2, up to 2.4 Gbps (5 GHz, 160 MHz) and 573.5 Mbps (2.4 GHz) | Wi-Fi 5, 2×2, up to 866.7 Mbps (5 GHz, 80 MHz) and 300 Mbps (2.4 GHz) |
 | Maximum transmit power | 25 dBm (5 GHz), 22 dBm (2.4 GHz) | 15 dBm (5 GHz), 13 dBm (2.4 GHz) |
-| Ethernet | 2 × 1 GbE (WAN, LAN) | 2 × 1 GbE |
+| Ethernet (same on both) | 2 × 1 GbE (WAN, LAN) | 2 × 1 GbE (WAN, LAN) |
 | Internet from | Ethernet, or Wi-Fi with this project | Ethernet, Wi-Fi, or a phone over USB (iOS, Android) |
-| Power | USB-C, 5 V / 3 A, 10 W max, adapter included | USB-C, 5 V / 2 A, 5 W max, no adapter |
+| Power consumption | Up to 10 W (USB-C) | Up to 5 W (USB-C) |
 | Size and weight | 98 × 98 × 30 mm, 302 g | 96 × 65 × 12.5 mm, 89 g |
 | Status screen | 0.96" | 1.14" |
 | Software | Full UniFi OS and UniFi Network, stopped at Network 9.0 | Ubiquiti's travel router firmware, managed in the UniFi app |
@@ -318,10 +318,11 @@ reports an IPQ5018. Everything else is from Ubiquiti's tech specs for the
   64-bit cores, but it also runs all of UniFi OS and the Network app, which is
   why 1 GB gets tight (and why the speed-up in path 1 exists). The UTR runs
   much lighter firmware.
-- **Portability and power.** The UTR is a third of the UX's weight, about
-  1.2 cm thick, and runs on 5 W from a phone charger or power bank. The UX
-  needs a 5 V / 3 A (15 W) USB-C supply; many power banks can do that, but
-  not all.
+- **Power consumption.** The UX draws up to 10 W, twice the UTR's 5 W, so
+  on the same power bank it runs for about half as long at full load. Both
+  run from USB-C.
+- **Portability.** The UTR is under a third of the UX's weight and about
+  1.2 cm thick.
 - **What only the UTR does.** USB tethering from a phone; captive portal
   logins passed to your phone by the UniFi app; one-tap Teleport back to your
   home UniFi network; and it's supported by Ubiquiti. (The UX has WireGuard
