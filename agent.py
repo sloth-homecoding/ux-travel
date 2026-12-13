@@ -1341,7 +1341,8 @@ def usage_public():
 
 
 # ---------------------------------------------------------------- quality + auto-switch
-# Every 10 s while connected: signal and a ping to the upstream gateway. The
+# Every 10 s while connected: signal, a ping to the upstream gateway, and the
+# download and upload traffic on the Wi-Fi uplink since the last sample. The
 # last hour stays in memory (nothing is written to flash). If the signal
 # stays weak and another saved network is much stronger, move to it.
 QUALITY = collections.deque(maxlen=360)
@@ -1363,10 +1364,29 @@ def quality_loop():
             log("quality error: %r" % e)
 
 
+def traffic_mbps():
+    """(download, upload) in Mbit/s on the Wi-Fi uplink since the last call."""
+    try:
+        with open("/sys/class/net/%s/statistics/rx_bytes" % IFACE) as f:
+            rx = int(f.read())
+        with open("/sys/class/net/%s/statistics/tx_bytes" % IFACE) as f:
+            tx = int(f.read())
+    except (OSError, ValueError):
+        STATE["q_ctr"] = None
+        return None, None
+    now, last = time.monotonic(), STATE.get("q_ctr")
+    STATE["q_ctr"] = (now, rx, tx)
+    if not last or rx < last[1] or tx < last[2] or now - last[0] < 1:
+        return None, None                        # first sample, or counters reset
+    dt = now - last[0]
+    return round((rx - last[1]) * 8 / dt / 1e6, 2), round((tx - last[2]) * 8 / dt / 1e6, 2)
+
+
 def sample_quality():
     if STATE["wpa_state"] != "COMPLETED":
+        STATE["q_ctr"] = None
         if QUALITY and QUALITY[-1][1] is not None:
-            QUALITY.append((int(time.time()), None, None, ""))   # gap in the graph
+            QUALITY.append((int(time.time()), None, None, "", None, None))   # gap in the graph
         return
     lease = read_lease()
     gw = (lease.get("router") or "").split()
@@ -1378,7 +1398,8 @@ def sample_quality():
     except ValueError:
         pass
     rtt = ping_ms(gw[0], IFACE) if gw else None
-    QUALITY.append((int(time.time()), rssi, rtt, STATE.get("ssid", "")))
+    down, up = traffic_mbps()
+    QUALITY.append((int(time.time()), rssi, rtt, STATE.get("ssid", ""), down, up))
     with LOCK:
         auto_switch(load_cfg(), rssi)
 
@@ -1389,6 +1410,7 @@ def quality_public():
     lost = sum(1 for p in pings if p[2] is None)
     return {"step": QSTEP, "t": [p[0] for p in pts], "rssi": [p[1] for p in pts],
             "rtt": [p[2] for p in pts],
+            "down": [p[4] for p in pts], "up": [p[5] for p in pts],      # Mbit/s
             "loss_pct": round(100.0 * lost / len(pings), 1) if pings else None}
 
 

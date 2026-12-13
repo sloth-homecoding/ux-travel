@@ -370,17 +370,32 @@
 
 
   /* ---------- connection quality ---------- */
-  function spark(vals, lo, hi, color) {
-    var n = vals.length, W = 360, H = 40, segs = [], cur = [];
-    vals.forEach(function (v, i) {
-      if (v == null) { if (cur.length) segs.push(cur); cur = []; return; }
-      var x = n > 1 ? (i / (n - 1)) * W : W, y = H - (Math.max(lo, Math.min(hi, v)) - lo) / (hi - lo) * H;
-      cur.push(x.toFixed(1) + "," + y.toFixed(1));
+  function spark(vals, lo, hi, color, more) {   // more: further [vals, color] lines on the same scale
+    var W = 360, H = 40, lines = "";
+    [[vals, color]].concat(more || []).forEach(function (s) {
+      var n = s[0].length, segs = [], cur = [];
+      s[0].forEach(function (v, i) {
+        if (v == null) { if (cur.length) segs.push(cur); cur = []; return; }
+        var x = n > 1 ? (i / (n - 1)) * W : W, y = H - (Math.max(lo, Math.min(hi, v)) - lo) / (hi - lo) * H;
+        cur.push(x.toFixed(1) + "," + y.toFixed(1));
+      });
+      if (cur.length) segs.push(cur);
+      lines += segs.map(function (p) { return '<polyline stroke="' + s[1] + '" points="' + (p.length === 1 ? p[0] + " " + p[0] : p.join(" ")) + '"/>'; }).join("");
     });
-    if (cur.length) segs.push(cur);
-    var svg = '<svg class="spark" viewBox="0 0 360 40" preserveAspectRatio="none">' +
-      segs.map(function (p) { return '<polyline stroke="' + color + '" points="' + (p.length === 1 ? p[0] + " " + p[0] : p.join(" ")) + '"/>'; }).join("") + "</svg>";
-    var d = el("div"); d.innerHTML = svg; return d.firstChild;
+    var d = el("div"); d.innerHTML = '<svg class="spark" viewBox="0 0 360 40" preserveAspectRatio="none">' + lines + "</svg>"; return d.firstChild;
+  }
+  var DOWN_C = "#a855f7", UP_C = "#f59e0b";
+  function trafficRows(q) {
+    if (!q.down) return [];                      // an agent from before traffic was recorded
+    var lastD = null, lastU = null, i, peak = 0;
+    for (i = q.down.length - 1; i >= 0 && lastD == null; i--) { lastD = q.down[i]; lastU = q.up[i]; }
+    q.down.concat(q.up).forEach(function (v) { if (v != null && v > peak) peak = v; });
+    var hi = peak <= 1 ? 1 : peak <= 5 ? 5 : Math.ceil(peak / 10) * 10;
+    var val = lastD == null ? el("span", { text: "—" }) : el("span", {}, [
+      el("span", { text: "↓ ", style: "color:" + DOWN_C }), mbps(lastD) + "  ",
+      el("span", { text: "↑ ", style: "color:" + UP_C }), mbps(lastU) + " Mbps"]);
+    return [row("Traffic", val), spark(q.down, 0, hi, DOWN_C, [[q.up, UP_C]]),
+      el("div", { class: "muted", text: "↓ download and ↑ upload through the Wi-Fi uplink, 10-second averages. Scale: 0–" + hi + " Mbps." })];
   }
   function qualityCard() {
     var q = state.quality;
@@ -408,7 +423,7 @@
       row("Gateway latency", (lastP != null ? lastP + " ms" : "no reply") + (avg != null ? " (avg " + avg.toFixed(1) + ")" : "")),
       spark(q.rtt, 0, hi, "#2b7bff"),
       row("Packet loss", loss)
-    ]);
+    ].concat(trafficRows(q)));
   }
 
   /* ---------- data usage ---------- */

@@ -100,7 +100,8 @@ UniFi OS web interface to control it. Includes everything in path 1.
 - Speed test from the router itself (download via Ubiquiti's `ui-speed`,
   upload via Cloudflare, since `ui-speed`'s upload reads far too low on the UX).
 - Data usage per Wi-Fi network, with an optional limit and warning.
-- Connection quality for the last hour: signal, gateway latency, packet loss.
+- Connection quality for the last hour: signal, gateway latency, packet loss,
+  and download and upload traffic on the Wi-Fi uplink.
 
 **Front screen**
 - The UX's little screen (160×80) shows the uplink in use ("UPL": the Wi-Fi
