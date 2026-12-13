@@ -19,6 +19,10 @@ repository:
 | **1. Speed-up only** | A faster UniFi OS and Network app on the UX's 1 GB of RAM: compressed RAM swap (zram) and memory tuning. Nothing else changes. | [Path 1](#path-1-speed-up-only) |
 | **2. Travel router** | Everything in path 1, plus: the UX joins hotel, café or hotspot Wi-Fi as its internet uplink, with a **Travel** panel in the UniFi OS web interface. | [Path 2](#path-2-travel-router) |
 
+Ubiquiti also sells its own travel router; see
+[UniFi Express vs UniFi Travel Router](#unifi-express-vs-unifi-travel-router)
+for how the two compare.
+
 Tested on UniFi Express firmware UEX 4.0.26 and 4.0.27 (UniFi OS 4.0.204,
 Network 9.0.122).
 
@@ -267,6 +271,65 @@ agent's own service survives; if it doesn't, see
 The Wi-Fi uplink is firewalled like a WAN: nothing from it can reach the
 router or the LAN except replies. The API answers only logged-in UniFi OS
 users and needs a custom header on every change (no cross-site requests).
+
+## UniFi Express vs UniFi Travel Router
+
+Ubiquiti's own UniFi Travel Router (UTR) is built for this job. A UX running
+this project is a bigger, stronger radio that does more, but it is unofficial
+and less portable.
+
+| | UniFi Express (UX) | UniFi Travel Router (UTR) |
+| --- | --- | --- |
+| Price (Ubiquiti US store, Dec 2026) | Sold out | $79; $99 for the Long-Range model |
+| Processor | Qualcomm IPQ5018: 2 × Cortex-A53 at 1 GHz | Qualcomm IPQ4018: 4 × Cortex-A7 at 717 MHz ¹ |
+| Memory | 1 GB | 256 MB ¹ |
+| Wi-Fi | Wi-Fi 6, 2×2, up to 2.4 Gbps (5 GHz, 160 MHz) and 573.5 Mbps (2.4 GHz) | Wi-Fi 5, 2×2, up to 866.7 Mbps (5 GHz, 80 MHz) and 300 Mbps (2.4 GHz) |
+| Maximum transmit power | 25 dBm (5 GHz), 22 dBm (2.4 GHz) | 15 dBm (5 GHz), 13 dBm (2.4 GHz) |
+| Ethernet | 2 × 1 GbE (WAN, LAN) | 2 × 1 GbE |
+| Internet from | Ethernet, or Wi-Fi with this project | Ethernet, Wi-Fi, or a phone over USB (iOS, Android) |
+| Power | USB-C, 5 V / 3 A, 10 W max, adapter included | USB-C, 5 V / 2 A, 5 W max, no adapter |
+| Size and weight | 98 × 98 × 30 mm, 302 g | 96 × 65 × 12.5 mm, 89 g |
+| Status screen | 0.96" | 1.14" |
+| Software | Full UniFi OS and UniFi Network (stays on Network 9.0) | Ubiquiti's travel router firmware, managed in the UniFi app |
+
+¹ Not published by Ubiquiti; from
+[TechInfoDepot](https://techinfodepot.shoutwiki.com/wiki/Ubiquiti_Networks_UniFi_Travel_Router).
+The UX's processor and memory are Ubiquiti's figures, and the UX itself
+reports an IPQ5018. Everything else is from Ubiquiti's tech specs for the
+[UX](https://techspecs.ui.com/unifi/cloud-gateways/ux) and the
+[UTR](https://techspecs.ui.com/unifi/cloud-gateways/utr).
+
+**What the differences mean in practice**
+
+- **Range.** The UX's maximum transmit power is 9 to 10 dB higher on both
+  bands (roughly eight to ten times the power), with Wi-Fi 6 on top. That
+  helps both links: reaching a weak hotel network, and covering your room. Range is the
+  UTR's weak point: [RTINGS](https://www.rtings.com/router/reviews/unifi/travel-router)
+  found it unusable beyond about 70 feet in their test.
+- **Speed.** In most hotels and cafés the network you join, not the router,
+  sets your speed. Where the uplink is fast, the UX's Wi-Fi 6 radio (with
+  160 MHz channels) has the higher ceiling.
+- **Memory and processor.** The UX has four times the memory and newer
+  64-bit cores, but it also runs all of UniFi OS and the Network app, which is
+  why 1 GB gets tight (and why the speed-up in path 1 exists). The UTR runs
+  much lighter firmware.
+- **Portability and power.** The UTR is a third of the UX's weight, about
+  1.2 cm thick, and runs on 5 W from a phone charger or power bank. The UX
+  needs a 5 V / 3 A (15 W) USB-C supply; many power banks can do that, but
+  not all.
+- **What only the UTR does.** USB tethering from a phone; captive portal
+  logins passed to your phone by the UniFi app; one-tap Teleport back to your
+  home UniFi network; and it's supported by Ubiquiti. (The UX has WireGuard
+  and OpenVPN clients in UniFi Network, but they haven't been tested over the
+  Wi-Fi uplink.)
+- **What only the UX does.** It is a complete UniFi gateway: firewall rules,
+  VLANs, adopting up to four other UniFi devices, and the rest of UniFi
+  Network. With this project it adds the Travel panel's tools: a speed test
+  from the router, connection quality and traffic graphs, data usage limits,
+  encrypted DNS and automatic network switching.
+- **Software future.** Ubiquiti says the UX stays on UniFi Network 9.0, with
+  security updates and selected features; Network 9.1 and later need the
+  UniFi Express 7.
 
 ## License
 
